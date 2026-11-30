@@ -36,7 +36,7 @@ def analyze(market, brti, candles, flow, now, baseline):
             break
         closes.append(p)
     returns = [math.log(b/a) for a,b in zip(closes, closes[1:])]
-    drift = max(-0.5*sigma, min(0.5*sigma, statistics.mean(returns))) if len(returns) >= 8 else 0.0
+    observed_drift = statistics.mean(returns) if len(returns) >= 8 else 0.0
     center = math.log(statistics.median(closes)/spot) if closes else 0.0
     f = flow if isinstance(flow, dict) and flow.get("available") else {}
     def bounded(key):
@@ -44,7 +44,7 @@ def analyze(market, brti, candles, flow, now, baseline):
         return max(-1.0,min(1.0,float(value))) if isinstance(value,(int,float)) and math.isfinite(value) else 0.0
     pressure = (bounded("ofi_30") + bounded("ofi_60") + bounded("cvd_ratio_30")) / 3
     # Flow enters only the hypothetical trend regime, never as a spot price.
-    drift = max(-0.5*sigma,min(0.5*sigma,drift+0.25*sigma*pressure))
+    drift = observed_drift + 0.25*sigma*pressure
     pre = max(0, math.ceil(remaining-60))
     steps = pre + unknown
     dt = 1/60
@@ -106,4 +106,6 @@ def analyze(market, brti, candles, flow, now, baseline):
             "upper_hit_time_seconds_conditional":statistics.median(upper_times) if upper_times else None,
             "lower_hit_time_seconds_conditional":statistics.median(lower_times) if lower_times else None,
             "flow_pressure":round(pressure,5),
+            "observed_log_drift_per_min":observed_drift,
+            "scenario_log_drift_per_min":drift,
             "note":"Illustrative uncalibrated regime assumptions; discrete second-grid first passage; no proven edge."}
