@@ -307,7 +307,9 @@ def _brti_only_update_once(now):
     model = {"available": available, "prob_above": decision.get("prob_above"),
              "prob_below": decision.get("prob_below"), "side": side,
              "reason": decision.get("reason"), "engines": [voter] if available else [],
-             "method": "single-axiom-brain-brti-student-t",
+             "method": decision.get("model_method") or "single-axiom-brain-brti-student-t",
+             "baseline_prob_above": decision.get("baseline_prob_above", decision.get("prob_above")),
+             "stochastic_paths": decision.get("stochastic_paths"),
              "active_predictive_models": ["axiom_brti_settlement"] if available else [],
              "agreement": 1 if available else None, "calibrated": False}
     with state_lock:
