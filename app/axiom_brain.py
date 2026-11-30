@@ -14,6 +14,7 @@ import time
 
 from .orderbook import current_book, sweep
 from .settlement_probability import forecast as brti_settlement_forecast, _student_t_cdf, NU
+from .path_forecast import analyze as analyze_paths
 
 VENUES = ("coinbase", "kraken", "bitstamp")
 URLS = {
@@ -755,6 +756,18 @@ def decide(market, brti, candles, five, book, flow, now, *,
     out.update(prob_above=fair["prob_above"], prob_below=fair["prob_below"],
                fair_prob=fair["prob_above"], forecast_available=True,
                model_method=fair["method"], reason="No qualifying Phase 2 setup")
+    # Paper/read-only alternative model; retain the independent baseline.
+    try:
+        path = analyze_paths(market, brti, candles or [], flow, now, fair)
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        path = {"available": False, "reason": str(exc)}
+    out["stochastic_paths"] = path
+    if path.get("available"):
+        # Fixed illustrative blend; not fitted or validated as a trading edge.
+        combined = round((fair["prob_above"] + path["path_prob_above"])/2, 5)
+        out.update(prob_above=combined, prob_below=round(1-combined,5),
+                   fair_prob=combined, model_method="student_t_and_scenario_path_blend",
+                   baseline_prob_above=fair["prob_above"])
     macro, twap = _et_windows(now)
     if macro:
         out.update(kill_switch_triggered=True,
@@ -890,7 +903,7 @@ def decide(market, brti, candles, five, book, flow, now, *,
     if not ask_fill["complete"] or ask is None or not lo <= ask <= hi:
         out["reason"] = "Target-side Kalshi ask outside setup-specific entry range"
         return out
-    probability = fair["prob_above"] if side == "YES" else fair["prob_below"]
+    probability = out["prob_above"] if side == "YES" else out["prob_below"]
     # Preserve Phase 1's positive after-fee entry rule, without a flat edge wall.
     import decimal
     dprice = decimal.Decimal(str(ask))

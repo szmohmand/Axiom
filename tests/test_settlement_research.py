@@ -149,8 +149,11 @@ def test_dashboard_exposes_nonvoting_shadow_without_changing_trade_controls():
     from pathlib import Path
     markup = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'index.html').read_text()
     for identifier in ('shadowSide', 'shadowZ', 'shadowBars', 'shadowReason'):
+        assert 'id="' + identifier + '"' not in markup
+        assert "set('" + identifier + "'" not in markup
+    for identifier in ('pathStudent', 'pathGaussian', 'pathModel', 'pathCombined', 'pathUpper', 'pathLower'):
         assert 'id="' + identifier + '"' in markup
         assert "set('" + identifier + "'" in markup
-    assert 'SHADOW · NON-VOTING' in markup
-    assert 'BRTI settlement-index research model' in markup
+    assert 'id="paperYes"' in markup and 'id="paperNo"' in markup
+    assert 'Gaussian is a comparator only' in markup
 

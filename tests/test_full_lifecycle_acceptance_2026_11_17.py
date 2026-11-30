@@ -58,7 +58,9 @@ def test_full_depth_joins_real_engine_paper_http_settlement_export_restart(env):
     assert payload["execution_intelligence"]["order_placed"] is False
     assert payload["ledger_available"]
     assert "bookStatus" in client.get("/").text
-    assert "decisionSignalsSection" in client.get("/").text
+    assert "stochasticPathSection" in client.get("/").text
+    assert "flowSection" in client.get("/").text
+    assert "decisionSignalsSection" not in client.get("/").text
 
     # Actual paper endpoint is authenticated; no live-order endpoint exists.
     auth = {"Authorization": "Bearer synthetic-local-testing-token"}
