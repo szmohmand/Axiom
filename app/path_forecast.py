@@ -10,6 +10,22 @@ import math
 import random
 import statistics
 
+from .settlement_probability import _student_t_cdf, NU
+from .storage import Ledger
+
+
+def _paper_mark(spot, target, sigma, remaining_steps, observed_sum):
+    """Hypothetical model mark at a simulated stopping time, not a future quote."""
+    if remaining_steps >= 60:
+        average = spot
+        variance = (remaining_steps - 40)/60
+    else:
+        average = (observed_sum + remaining_steps*spot)/60
+        k = remaining_steps
+        variance = k*(k+1)*(2*k+1)/(6*60**3)
+    z = math.log(average/target)/(sigma*math.sqrt(variance))
+    return max(0.0,min(1.0,_student_t_cdf(z*math.sqrt(NU/(NU-2)))))
+
 
 def analyze(market, brti, candles, flow, now, baseline):
     if not baseline.get("available"):
@@ -56,6 +72,8 @@ def analyze(market, brti, candles, flow, now, baseline):
     by_mode = {}
     all_means, all_ends, all_highs, all_lows = [], [], [], []
     upper_times, lower_times = [], []
+    paper_yes, paper_no = [], []
+    simulated_sale_count = {"YES": 0, "NO": 0}
     # Symmetric one-minute-volatility barriers, not executable quote targets.
     upper = spot * math.exp(sigma)
     lower = spot * math.exp(-sigma)
@@ -70,15 +88,36 @@ def analyze(market, brti, candles, flow, now, baseline):
                 total=prefix
                 hi=lo=spot
                 hit_u=hit_l=None
+                sale_yes=sale_no=None
                 for j in range(steps):
                     mu = drift if mode == "trend" else (0.35*(center-x) if mode == "mean_reversion" else 0.0)
                     x += mu*dt + sign*(sigma*vol[j//60]*root_dt*shocks[j]+jumps[j])
                     p=spot*math.exp(x)
+                    if not math.isfinite(p) or p <= 0:
+                        raise ValueError("Nonfinite simulated BRTI")
                     hi=max(hi,p); lo=min(lo,p)
-                    if hit_u is None and p >= upper: hit_u=j+1
-                    if hit_l is None and p <= lower: hit_l=j+1
                     if j >= pre: total += p
+                    left = steps-j-1
+                    if hit_u is None and p >= upper:
+                        hit_u=j+1
+                        if left > 0:
+                            mark = _paper_mark(p,target,sigma,left,total)
+                            proceeds = mark-Ledger.paper_fee(mark)
+                            if proceeds > 0:
+                                sale_yes=proceeds
+                                simulated_sale_count["YES"] += 1
+                    if hit_l is None and p <= lower:
+                        hit_l=j+1
+                        if left > 0:
+                            mark = 1-_paper_mark(p,target,sigma,left,total)
+                            proceeds = mark-Ledger.paper_fee(mark)
+                            if proceeds > 0:
+                                sale_no=proceeds
+                                simulated_sale_count["NO"] += 1
                 avg=total/60
+                win = float(avg >= target)
+                paper_yes.append(win if sale_yes is None else sale_yes)
+                paper_no.append(1-win if sale_no is None else sale_no)
                 mode_means.append(avg); all_means.append(avg)
                 all_ends.append(p); all_highs.append(hi); all_lows.append(lo)
                 if hit_u is not None: upper_times.append(hit_u)
@@ -106,6 +145,10 @@ def analyze(market, brti, candles, flow, now, baseline):
             "upper_hit_time_seconds_conditional":statistics.median(upper_times) if upper_times else None,
             "lower_hit_time_seconds_conditional":statistics.median(lower_times) if lower_times else None,
             "flow_pressure":round(pressure,5),
+            "hypothetical_policy_proceeds":{"YES":statistics.mean(paper_yes),
+                                             "NO":statistics.mean(paper_no)},
+            "hypothetical_policy_sale_counts":simulated_sale_count,
+            "hypothetical_policy_assumption":"Model-mark liquidation at first favorable barrier, after estimated exit fee; otherwise settlement. Not a future bid or executable return.",
             "observed_log_drift_per_min":observed_drift,
             "scenario_log_drift_per_min":drift,
             "note":"Illustrative uncalibrated regime assumptions; discrete second-grid first passage; no proven edge."}
