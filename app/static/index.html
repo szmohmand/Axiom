@@ -31,7 +31,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     <div class="card"><div class="metric-name" id="spotMetricSource">BTC Index · CF Benchmarks BRTI</div><div id="spot" class="metric-val">—</div><div class="metric-sub" id="spotLabel">Official BRTI index, not exchange spot</div></div>
     <div class="card"><div class="metric-name">Kalshi Official Target</div><div id="strike" class="metric-val">—</div><div id="strikeSub" class="metric-sub">Waiting for contract</div></div>
     <div class="card"><div class="metric-name">Kalshi YES · Quote midpoint</div><div id="marketProb" class="metric-val">—</div><div class="metric-sub">Price from traders' bid/ask orders · not a Kalshi prediction</div></div>
-    <div class="card"><div class="metric-name">Combined ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
+    <div class="card"><div class="metric-name">Combined settlement ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
   </section>
   <section class="section" style="margin-bottom:20px">
     <div class="section-header"><h2>BRTI forecast intelligence</h2><span class="submark" id="consensusInfo">Experimental ensemble · not validated</span></div>
@@ -91,18 +91,18 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
       </div>
       <div class="card"><div class="card-head"><div class="card-title">Depth-based opportunity detection</div><span class="pill">NOT THE FORECAST</span></div>
         <div class="label">Independent model vs participant asking prices</div><div class="signal" id="depthSide">WAIT</div>
-        <div class="pair"><div class="info-cell"><div class="label">Size-adjusted hypothetical entry</div><b id="depthCost">—</b></div><div class="info-cell"><div class="label">Model minus ask · before fees</div><b id="depthEdge">—</b></div></div>
+        <div class="pair"><div class="info-cell"><div class="label">Size-adjusted hypothetical entry</div><b id="depthCost">—</b></div><div class="info-cell"><div class="label">Modeled paper-policy net edge</div><b id="depthEdge">—</b></div></div>
         <div class="explain" id="depthReason">Waiting for complete, fresh aggregated liquidity and independent forecast.</div>
       </div>
       <div class="card"><div class="card-head"><div class="card-title">Execution intelligence</div><span class="pill">NO REAL ORDERS</span></div>
         <div class="label">Paper decision status</div><div class="signal" id="execAction">WAIT</div>
-        <div class="explain" id="execReason">Paper decision status uses current inputs and the existing simulation rules.</div>
+        <div class="explain" id="execReason">Paper-policy value compared with observed depth and estimated fees. No real orders.</div>
         <div class="label">Open paper-position review (one simulated contract only)</div><div class="signal" id="paperExecAction">WAIT</div><div class="explain" id="paperExecReason">No matching open simulated position</div>
         <div class="explain">No real orders are placed. This panel does not submit trades. Estimated entry and exit prices are book-walk simulations; actual fills, fees and available size can differ.</div>
       </div>
             <div class="card"><div class="card-head"><div class="card-title">Paper position controls</div><span class="submark">Simulated positions only</span></div><div class="label">Paper contract suggestion</div><div class="signal" id="opSide">WAIT</div>
         <div class="pair"><div class="info-cell"><div class="label">YES ask</div><b id="yesAsk">—</b></div><div class="info-cell"><div class="label">NO ask</div><b id="noAsk">—</b></div></div>
-        <div class="pair"><div class="info-cell"><div class="label">Model minus quoted ask · before fees</div><b id="edge">—</b></div><div class="info-cell"><div class="label">Paper mode</div><b id="autoPaper">—</b></div></div>
+        <div class="pair"><div class="info-cell"><div class="label">Modeled paper-policy net edge</div><b id="edge">—</b></div><div class="info-cell"><div class="label">Paper mode</div><b id="autoPaper">—</b></div></div>
         <div class="explain" id="opReason">AXIOM compares its estimate with participant ask prices; apparent value is unverified and fills are not guaranteed.</div>
         <div class="trade-actions"><button id="paperYes" class="btn yes" disabled>Paper YES</button><button id="paperNo" class="btn no" disabled>Paper NO</button><button id="unlock" class="btn ghost">Unlock manual</button></div><div id="tradeMessage" class="message"></div>
       </div>

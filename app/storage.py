@@ -148,9 +148,14 @@ class Ledger:
               take_profit=None, invalidation_rule=None):
         side=side.upper()
         if side not in ('YES','NO'): raise ValueError('Side must be YES or NO')
-        if market['seconds_left'] < 20: raise ValueError('Less than 20 seconds remain')
+        seconds = (market['close_ts']-now if market.get('close_ts') is not None
+                   else market['seconds_left'])
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError('Paper contract is closed')
         entry=market.get('yes_ask' if side=='YES' else 'no_ask')
-        if entry is None or not .01<=entry<=.99: raise ValueError('No valid current ask available')
+        if (isinstance(entry,bool) or not isinstance(entry,(int,float)) or
+                not math.isfinite(entry) or not 0 < entry < 1):
+            raise ValueError('No valid current ask available')
         if take_profit is not None and (not isinstance(take_profit,(int,float)) or
                  isinstance(take_profit,bool) or not math.isfinite(take_profit) or
                  not 0 < take_profit <= 1):
@@ -158,8 +163,17 @@ class Ledger:
         if invalidation_rule is not None and (not isinstance(invalidation_rule,dict)
                 or invalidation_rule.get('type') not in (
                 'BRTI_CLOSE_BACK_INSIDE_RANGE','BRTI_STRIKE_BAND_OR_CVD_FLIP',
-                'BRTI_CONFIRMED_VENUE_EXTENSION')):
+                'BRTI_CONFIRMED_VENUE_EXTENSION','MODEL_FIRST_PASSAGE')):
             raise ValueError('Invalid BRTI invalidation rule')
+        if isinstance(invalidation_rule,dict) and invalidation_rule.get('type') == 'MODEL_FIRST_PASSAGE':
+            barrier=invalidation_rule.get('barrier_usd')
+            hit=invalidation_rule.get('initial_passage_probability')
+            if (invalidation_rule.get('side') != side or
+                    isinstance(barrier,bool) or not isinstance(barrier,(int,float))
+                    or not math.isfinite(barrier) or barrier <= 0
+                    or isinstance(hit,bool) or not isinstance(hit,(int,float))
+                    or not math.isfinite(hit) or not 0 <= hit <= 1):
+                raise ValueError('Invalid modeled first-passage rule')
         fee=self.paper_fee(entry)
         rule=json.dumps(invalidation_rule,sort_keys=True) if invalidation_rule else None
         with self.lock:
@@ -168,7 +182,7 @@ class Ledger:
                   ticker,side,entry,created,seconds_left,model_prob,source,
                   take_profit,invalidation_rule,entry_fee,fee_model)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?)''', (
-                    market['ticker'],side,entry,now,market['seconds_left'],
+                    market['ticker'],side,entry,now,math.ceil(seconds),
                     model_probability,source,take_profit,rule,fee,
                     'estimated_taker_7pct_p_times_1_minus_p_ceil_cent'))
                 self._commit()
@@ -195,7 +209,7 @@ class Ledger:
     def close_paper(self, ticker, exit_price, exit_reason, now):
         """Exactly-once one-contract paper resale; no accounts or real orders."""
         if exit_reason not in ('TAKE_PROFIT','BRTI_INVALIDATION',
-                               'CVD_SIGN_FLIP','TIME_STOP'):
+                               'CVD_SIGN_FLIP','TIME_STOP','MODEL_EDGE_DECAY','FIRST_PASSAGE_TARGET'):
             raise ValueError('Unknown paper exit reason')
         if isinstance(now,bool) or not isinstance(now,(int,float)) or not math.isfinite(now):
             raise ValueError('Invalid paper exit timestamp')
