@@ -209,7 +209,7 @@ def test_full_app_snapshot_and_api_use_real_binance_data_but_no_real_order(env):
     api=client.get("/api/state").json()
     assert api["binance_intelligence"]["status"]=="STREAMING"
     assert api["binance_kalshi_delay"]["side"]=="YES"
-    assert "binanceLeadSection" in client.get("/").text
+    assert "binanceLeadSection" not in client.get("/").text
     clock.now+=5
     provider.fail_price=True
     degraded=main.update_once()

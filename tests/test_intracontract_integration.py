@@ -182,7 +182,7 @@ def test_full_fastapi_poll_api_paper_and_rollover_are_separate_from_final_winner
     payload=client.get("/api/state").json()
     assert payload["intracontract"]["available"]
     assert payload["resale_setup"]["settlement_winner_not_required"]
-    assert "resaleIntelligenceSection" in client.get("/").text
+    assert "resaleIntelligenceSection" not in client.get("/").text
     auth={"Authorization":"Bearer synthetic-local-testing-token"}
     assert client.post("/api/paper",json={"side":"YES"},headers=auth).status_code==200
     paper=client.get("/api/state").json()["resale_position_review"]
