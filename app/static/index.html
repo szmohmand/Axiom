@@ -31,10 +31,10 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     <div class="card"><div class="metric-name" id="spotMetricSource">BTC Index · CF Benchmarks BRTI</div><div id="spot" class="metric-val">—</div><div class="metric-sub" id="spotLabel">Official BRTI index, not exchange spot</div></div>
     <div class="card"><div class="metric-name">Kalshi Official Target</div><div id="strike" class="metric-val">—</div><div id="strikeSub" class="metric-sub">Waiting for contract</div></div>
     <div class="card"><div class="metric-name">Kalshi YES · Quote midpoint</div><div id="marketProb" class="metric-val">—</div><div class="metric-sub">Price from traders' bid/ask orders · not a Kalshi prediction</div></div>
-    <div class="card"><div class="metric-name">Ensemble ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated multi-engine estimate</div></div>
+    <div class="card"><div class="metric-name">Combined ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
   </section>
   <section class="section" style="margin-bottom:20px">
-    <div class="section-header"><h2>Multi-engine intelligence</h2><span class="submark" id="consensusInfo">Experimental ensemble · not validated</span></div>
+    <div class="section-header"><h2>BRTI forecast intelligence</h2><span class="submark" id="consensusInfo">Experimental ensemble · not validated</span></div>
     <div class="two">
       <div class="card"><div class="card-head"><div class="card-title">Live model comparison</div><span class="submark">One shared snapshot</span></div>
         <div class="table-wrap"><table class="data-table"><thead><tr><th>Source / model</th><th>Estimate or price</th><th>Signal</th></tr></thead><tbody id="engineRows"><tr><td colspan="3" class="empty">Waiting for data</td></tr></tbody></table></div>
@@ -47,10 +47,27 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
       </div>
     </div>
   </section>
+  <section class="section card" id="stochasticPathSection">
+    <div class="card-head"><div class="card-title">Stochastic price paths</div><span class="submark" id="pathStatus">Awaiting authenticated BRTI</span></div>
+    <div class="pair"><div class="info-cell"><div class="label">Student-t baseline ABOVE</div><b id="pathStudent">—</b></div><div class="info-cell"><div class="label">Gaussian comparator ABOVE</div><b id="pathGaussian">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Scenario paths ABOVE</div><b id="pathModel">—</b></div><div class="info-cell"><div class="label">Combined ABOVE</div><b id="pathCombined">—</b></div></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Modeled distribution</th><th>5th pct.</th><th>Median</th><th>95th pct.</th></tr></thead><tbody id="pathDistribution"><tr><td colspan="4">Awaiting model</td></tr></tbody></table></div>
+    <div class="pair"><div class="info-cell"><div class="label">Upper barrier / reach probability</div><b id="pathUpper">—</b></div><div class="info-cell"><div class="label">Lower barrier / reach probability</div><b id="pathLower">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Median upper passage time if reached</div><b id="pathUpperTime">—</b></div><div class="info-cell"><div class="label">Median lower passage time if reached</div><b id="pathLowerTime">—</b></div></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Scenario assumption</th><th>Settlement ABOVE</th></tr></thead><tbody id="pathRegimes"><tr><td colspan="2">Awaiting model</td></tr></tbody></table></div>
+    <div class="explain" id="pathNote">Uncalibrated mathematical scenarios; paper only. Barrier crossing does not predict contract resale value.</div>
+  </section>
+  <section class="section card" id="flowSection">
+    <div class="card-head"><div class="card-title">USD constituent market flow</div><span class="submark" id="flowStatus">Awaiting feeds</span></div>
+    <div class="pair"><div class="info-cell"><div class="label">Normalized OFI · 30s</div><b id="flowOfi">—</b></div><div class="info-cell"><div class="label">Normalized CVD · 90s</div><b id="flowCvd">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Order book imbalance</div><b id="flowObi">—</b></div><div class="info-cell"><div class="label">Observed flow agreement</div><b id="flowAgreement">—</b></div></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Venue</th><th>Bid depth (BTC)</th><th>Ask depth (BTC)</th></tr></thead><tbody id="flowRows"><tr><td colspan="3">Awaiting feeds</td></tr></tbody></table></div>
+    <div class="explain">Exchange trade and book observations are not BRTI price substitutes.</div>
+  </section>
   <div class="columns">
     <div class="stack">
       <div class="card"><div class="card-head"><div class="card-title">BRTI/USD · One-minute candles</div><span class="submark">CF Benchmarks BRTI · price-only (no traded volume)</span></div><div class="canvas-wrap"><canvas id="chart"></canvas></div>
-        <div class="chart-legend"><span><i class="dot"></i> 1m price candles</span><span><i class="dot" style="background:#e8bf83"></i> Contract target</span><span><i class="dot" style="background:#90a7ff"></i> EMA 9</span></div>
+        <div class="chart-legend"><span><i class="dot"></i> 1m price candles</span><span><i class="dot" style="background:#e8bf83"></i> Contract target</span></div>
         <div class="readouts"><div class="readout"><div class="label">Distance to line</div><strong id="distance">—</strong></div><div class="readout"><div class="label">1m vol. estimate</div><strong id="vol">—</strong></div><div class="readout"><div class="label">Candles captured</div><strong id="candles">0</strong></div></div>
       </div>
       <div class="card"><div class="card-head"><div class="card-title">First-call decision gate</div><span class="submark">85% for 10 seconds</span></div>
@@ -60,16 +77,10 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     </div>
     <div class="stack">
       <div class="card"><div class="card-head"><div class="card-title">Forecast panel</div><span class="pill">EXPERIMENTAL</span></div>
-        <div class="label">Predicted final winner</div><div id="forecastSide" class="direction">WAIT</div>
+        <div class="label">Estimated settlement direction</div><div id="forecastSide" class="direction">WAIT</div>
         <div class="progress"><div id="probBar"></div></div><div class="pair"><div class="info-cell"><div class="label">ABOVE likelihood</div><b id="above">—</b></div><div class="info-cell"><div class="label">BELOW likelihood</div><b id="below">—</b></div></div>
         <div class="explain" id="forecastReason">Waiting for enough data. This forecast is not independently calibrated.</div>
       </div>
-      <div class="card"><div class="card-head"><div class="card-title">Normalized-distance research</div><span class="pill">SHADOW · NON-VOTING</span></div>
-        <div class="label">BRTI settlement-index research model</div><div id="shadowSide" class="signal">WAIT</div>
-        <div class="pair"><div class="info-cell"><div class="label">Distance / volatility (z)</div><b id="shadowZ">—</b></div><div class="info-cell"><div class="label">Real 1m bars used</div><b id="shadowBars">—</b></div></div>
-        <div id="shadowReason" class="explain">Experimental reference only. Does not affect the forecast or trade decisions.</div>
-      </div>
-<div class="card"><div class="card-head"><div class="card-title">Kalshi · full available order-book depth</div><span class="pill">AGGREGATED BIDS</span></div>
         <div class="label" id="bookStatus">Waiting for full order book</div>
         <div class="pair"><div class="info-cell"><div class="label">YES bid levels</div><b id="bookYesLevels">—</b></div><div class="info-cell"><div class="label">NO bid levels</div><b id="bookNoLevels">—</b></div></div>
         <div class="pair"><div class="info-cell"><div class="label">Bid volume imbalance · within 5¢</div><b id="bookImbalance">—</b></div><div class="info-cell"><div class="label">Snapshot source</div><b>Kalshi order book</b></div></div>
@@ -79,73 +90,31 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
       </div>
       <div class="card"><div class="card-head"><div class="card-title">Depth-based opportunity detection</div><span class="pill">NOT THE FORECAST</span></div>
         <div class="label">Independent model vs participant asking prices</div><div class="signal" id="depthSide">WAIT</div>
-        <div class="pair"><div class="info-cell"><div class="label">Size-adjusted hypothetical entry</div><b id="depthCost">—</b></div><div class="info-cell"><div class="label">Estimated after-fee discrepancy</div><b id="depthEdge">—</b></div></div>
+        <div class="pair"><div class="info-cell"><div class="label">Size-adjusted hypothetical entry</div><b id="depthCost">—</b></div><div class="info-cell"><div class="label">Model minus ask · before fees</div><b id="depthEdge">—</b></div></div>
         <div class="explain" id="depthReason">Waiting for complete, fresh aggregated liquidity and independent forecast.</div>
       </div>
       <div class="card"><div class="card-head"><div class="card-title">Execution intelligence</div><span class="pill">NO REAL ORDERS</span></div>
-        <div class="label">Manual execution guidance</div><div class="signal" id="execAction">WAIT</div>
-        <div class="explain" id="execReason">ENTER / WAIT guidance requires a fresh order-book snapshot. HOLD / EXIT analysis requires an explicit hypothetical position, not just a market price.</div>
+        <div class="label">Paper decision status</div><div class="signal" id="execAction">WAIT</div>
+        <div class="explain" id="execReason">Paper decision status uses current inputs and the existing simulation rules.</div>
         <div class="label">Open paper-position review (one simulated contract only)</div><div class="signal" id="paperExecAction">WAIT</div><div class="explain" id="paperExecReason">No matching open simulated position</div>
         <div class="explain">No real orders are placed. This panel does not submit trades. Estimated entry and exit prices are book-walk simulations; actual fills, fees and available size can differ.</div>
       </div>
-            <div class="card"><div class="card-head"><div class="card-title">Legacy top-quote paper screen</div><span class="submark">Top quotes only · NOT depth-gated</span></div><div class="label">Paper contract suggestion</div><div class="signal" id="opSide">WAIT</div>
+            <div class="card"><div class="card-head"><div class="card-title">Paper position controls</div><span class="submark">Simulated positions only</span></div><div class="label">Paper contract suggestion</div><div class="signal" id="opSide">WAIT</div>
         <div class="pair"><div class="info-cell"><div class="label">YES ask</div><b id="yesAsk">—</b></div><div class="info-cell"><div class="label">NO ask</div><b id="noAsk">—</b></div></div>
-        <div class="pair"><div class="info-cell"><div class="label">Estimated edge after illustrative fee</div><b id="edge">—</b></div><div class="info-cell"><div class="label">Paper mode</div><b id="autoPaper">—</b></div></div>
+        <div class="pair"><div class="info-cell"><div class="label">Model minus quoted ask · before fees</div><b id="edge">—</b></div><div class="info-cell"><div class="label">Paper mode</div><b id="autoPaper">—</b></div></div>
         <div class="explain" id="opReason">AXIOM compares its estimate with participant ask prices; apparent value is unverified and fills are not guaranteed.</div>
         <div class="trade-actions"><button id="paperYes" class="btn yes" disabled>Paper YES</button><button id="paperNo" class="btn no" disabled>Paper NO</button><button id="unlock" class="btn ghost">Unlock manual</button></div><div id="tradeMessage" class="message"></div>
-      </div>
-      <div class="card"><div class="card-head"><div class="card-title">BTC spot scalping lens</div><span class="pill">INDEPENDENT</span></div>
-        <div id="scalpSide" class="signal">WAIT</div>
-        <div class="pair"><div class="info-cell"><div class="label">Hypothetical entry</div><b id="scalpEntry">—</b></div><div class="info-cell"><div class="label">ATR 14</div><b id="scalpAtr">—</b></div></div>
-        <div class="pair"><div class="info-cell"><div class="label">Research stop</div><b id="scalpStop">—</b></div><div class="info-cell"><div class="label">Research target</div><b id="scalpTarget">—</b></div></div>
-        <div id="scalpReason" class="explain">No live BTC spot orders are placed.</div>
       </div>
     </div>
   </div>
   <section class="section"><div class="section-header"><h2>Performance ledger</h2><span class="submark">Official Kalshi grading · gross paper P&L</span></div>
     <div class="metric-grid"><div class="card"><div class="metric-name">Graded first calls</div><div id="graded" class="metric-val">0</div><div class="metric-sub">First calls frozen on trigger</div></div><div class="card"><div class="metric-name">First-call accuracy</div><div id="accuracy" class="metric-val">—</div><div class="metric-sub">Unscored until official result</div></div><div class="card"><div class="metric-name">Settled paper trades</div><div id="tradeN" class="metric-val">0</div><div class="metric-sub" id="tradeWR">No results yet</div></div><div class="card"><div class="metric-name">Gross paper P&L</div><div id="paperPnl" class="metric-val">$0.00</div><div class="metric-sub">Before fees, unrealized excluded</div></div></div>
   </section>
-  <section class="section card" id="decisionSignalsSection"><div class="card-head"><div class="card-title">Integrated BTC dynamics &amp; entry timing</div><span class="submark">Observed inputs · no live orders</span></div>
-    <div class="pair"><div class="info-cell"><div class="label">Distance / volatility / remaining time</div><b id="dynZ">—</b></div><div class="info-cell"><div class="label">Price acceleration (bps/min)</div><b id="dynAccel">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Target touch before expiration</div><b id="dynTouch">—</b></div><div class="info-cell"><div class="label">5bp movement within next 2 minutes (either way)</div><b id="dynMove">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Early displacement from opening reference (bps)</div><b id="dynEarly">—</b></div><div class="info-cell"><div class="label">Early reversal-risk pattern</div><b id="dynReversal">—</b></div></div>
-    <div class="label">BTC price reference</div><div id="dynRef" class="explain">Awaiting current reference</div>
-    <div class="label">Combined entry decision</div><div id="decisionAction" class="signal">WAIT</div>
-    <div id="decisionReason" class="explain">Awaiting fresh BTC data and full Kalshi order-book depth</div>
-    <div class="micro">Outcome, target touch and movement magnitude are distinct. Touch/volatility do not predict a direction or guarantee a higher resale price.</div>
-  </section>
-  <section class="section card" id="binanceLeadSection"><div class="card-head"><div class="card-title">Binance spot lead / Kalshi repricing</div><span class="submark">Live public exchange feeds · Read-only</span></div>
-    <div class="pair"><div class="info-cell"><div class="label">Binance BTCUSDT spot stream</div><b id="binanceSpot">—</b></div><div class="info-cell"><div class="label">Binance trade source age / source-to-receipt</div><b id="binanceAge">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Observed Binance move (bps)</div><b id="binanceMove">—</b></div><div class="info-cell"><div class="label">Kalshi YES midpoint change (cents)</div><b id="binanceKalshiMove">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Time between actual Kalshi books</div><b id="binanceBookGap">—</b></div><div class="info-cell"><div class="label">Depth-adjusted entry ask</div><b id="binanceEntry">—</b></div></div>
-    <div class="label">Binance-before-Kalshi observation</div><div id="binanceLagAction" class="signal">WAIT</div>
-    <div id="binanceLagReason" class="explain">Awaiting Binance exchange trades and sequential Kalshi quotes</div>
-    <div class="micro">Candidate repricing delay is NOT verified exchange latency or guaranteed a fill. Binance BTCUSDT is not the Kalshi BRTI USD settlement index. The older 0x8dxd strategy is not presumed still profitable.</div>
-  </section>
-  <section class="section card" id="resaleIntelligenceSection"><div class="card-head"><div class="card-title">Intracontract price movement &amp; resale</div><span class="submark">Different from predicting the winner · No real orders</span></div>
-    <div class="pair"><div class="info-cell"><div class="label">Measured Kalshi YES midpoint change</div><b id="resaleMidMove">—</b></div><div class="info-cell"><div class="label">Measured BTC reference change</div><b id="resaleBtcMove">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Time between actual book observations</div><b id="resaleElapsed">—</b></div><div class="info-cell"><div class="label">Largest observed YES midpoint change</div><b id="resaleLargest">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">YES net bid-level additions / removals</div><b id="resaleBookChange">—</b></div><div class="info-cell"><div class="label">Imbalance change</div><b id="resaleImbalance">—</b></div></div>
-    <div class="label">Rejection / swing-failure proxy</div><b id="resaleRejection">—</b>
-    <div class="label">Price-movement entry watch</div><div class="signal" id="resaleAction">WAIT</div>
-    <div class="pair"><div class="info-cell"><div class="label">Size-adjusted entry ask</div><b id="resaleAsk">—</b></div><div class="info-cell"><div class="label">Minimum future exit bid incl. illustrative fees and buffer</div><b id="resaleBreakEven">—</b></div></div>
-    <div class="explain" id="resaleReason">Awaiting observed BTC and contract quote changes</div>
-    <div class="label">Simulated open position — after-fee resale review</div><div class="signal" id="resaleExitAction">WAIT</div>
-    <div class="pair"><div class="info-cell"><div class="label">Available current exit bid</div><b id="resaleExitBid">—</b></div><div class="info-cell"><div class="label">Illustrative P&amp;L at displayed exit bid</div><b id="resaleNet">—</b></div></div>
-    <div class="explain" id="resaleExitReason">No matching paper position</div>
-    <div class="micro">Quote midpoint spikes are not guaranteed fills. Net price-level changes cannot identify individual orders, cancels or sweeps. No trained profit model or authenticated execution is claimed.</div>
-  </section>
-  <section class="section card" id="contractQuoteForecastSection"><div class="card-head"><div class="card-title">Kalshi contract-price forecast · separate from BTC</div><span class="submark">Learning from observed future quotes · No orders</span></div>
-    <div class="pair"><div class="info-cell"><div class="label">Next 30s predicted YES midpoint movement</div><b id="quoteForecastMove">—</b></div><div class="info-cell"><div class="label">Predicted next YES midpoint</div><b id="quoteForecastMid">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Quote direction</div><b id="quoteForecastSide">WAIT</b></div><div class="info-cell"><div class="label">Observed transitions used</div><b id="quoteForecastSamples">0</b></div></div>
-    <div class="explain" id="quoteForecastReason">Awaiting consecutive Kalshi contract quotes</div>
-    <div class="micro">This predicts *Kalshi quote repricing*, not BTC direction. Learns only after the next real quote arrives. A future midpoint is NOT a guaranteed fill or future executable exit bid. BTC outcome probability never uses Kalshi quotes.</div>
-  </section>
   <section class="section card" id="liveBRTISection"><div class="card-head"><div class="card-title">Live CF Benchmarks BRTI · official reference</div><span class="submark">Authenticated read-only WebSocket · fresh reference when available</span></div>
     <div class="pair"><div class="info-cell"><div class="label">Live BRTI index</div><b id="brtiValue">—</b></div><div class="info-cell"><div class="label">Stream status</div><b id="brtiState">NOT CONNECTED</b></div></div>
     <div class="pair"><div class="info-cell"><div class="label">Index source → AXIOM receipt</div><b id="brtiLag">—</b></div><div class="info-cell"><div class="label">Last 15m settlement-window average</div><b id="brtiFinal">—</b></div></div>
     <div id="brtiStrike" class="explain">Strike first-observation timestamp unavailable. The time AXIOM first saw a target is not proof of the exchange\'s first-publication time.</div>
-    <div id="brtiWarning" class="micro">All live price-based model inputs and candlesticks use authenticated BRTI. Binance trade-flow indicators remain separate because the index has no trade tape. A partial 60-second window is not official final settlement.</div>
+    <div id="brtiWarning" class="micro">All live price-based model inputs and candlesticks use authenticated BRTI. USD constituent flow is separate because the index has no trade tape. A partial 60-second window is not official final settlement.</div>
   </section>
   <section class="section card"><div class="card-head"><div class="card-title">Real execution evidence</div><span class="pill">NOT MEASURED</span></div><div class="explain" id="executionEvidence">No authenticated exchange fills or charged-fee records are connected. Actual net P&amp;L cannot be verified from paper win rate, market quotes, or order-book snapshots.</div><div class="micro" id="executionCost">Displayed liquidity is hypothetical; an available bid/ask is not an executed fill.</div></section>
   <section class="grid-history section"><div class="card"><div class="card-head"><div class="card-title">First-call history</div><span class="submark">Most recent</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Market</th><th>Call</th><th>Conf.</th><th>Outcome</th></tr></thead><tbody id="callRows"><tr><td colspan="4" class="empty">No calls yet</td></tr></tbody></table></div></div>
@@ -179,9 +148,23 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},sc
  const engines=s.engines||[]; const scores=(s.engine_scores||{}).scores||[];
  $('engineRows').innerHTML=engines.map(e=>{const quote=e.role==='participant_order_book_price_benchmark'||e.name==='kalshi_market';return `<tr><td title="${safe(e.reason)}">${quote?'Kalshi participant quote midpoint (benchmark)':safe(e.name)}</td><td>${quote?cents(e.prob_above):pct(e.prob_above)}</td><td class="${directionClass(quote?'':e.side)}">${quote?'QUOTE ONLY':safe(e.available?e.side:'NO DATA')}</td></tr>`}).join('') || '<tr><td colspan="3" class="empty">No forecasts available</td></tr>';
  $('engineScoreRows').innerHTML=scores.slice(0,32).map(e=>`<tr><td>${safe(e.engine==='kalshi_market'?'Kalshi order-book quote':e.engine)} · ${safe(e.checkpoint)}</td><td>${e.n}</td><td>${fmt(e.brier,4)}</td><td class="${e.brier_improvement>0?'green':e.brier_improvement<0?'red':''}">${e.brier_improvement==null?'—':(e.brier_improvement>0?'+':'')+fmt(e.brier_improvement,4)}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">No officially graded model checkpoints yet</td></tr>';
- set('consensusInfo',f.available?`Agree ${f.agreement??0}/${f.active_predictive_models?.length??0} · Spread ${pct(f.spread)} · UNVALIDATED`:'WAIT · missing inputs');
- set('agreementExplain',f.available?'BTC-derived models, including target distance, momentum and candle analysis, contribute to the forecast. Participant contract prices do not vote. Some models share BTC inputs; disagreement is reported, but the integrated ensemble does not automatically switch to WAIT because the spread exceeds 30 points.': 'Require at least two available BTC model estimates on one shared contract and candle set.');
- set('modelMethod',f.available?(f.all_signal_integration_active?'Uncalibrated equal-weight mean of available BTC models':'Uncalibrated median of available BTC models'):'Awaiting BTC model estimates');
+ const path=f.stochastic_paths||s.trade_decision?.stochastic_paths||{}, ready=path.available===true;
+ set('consensusInfo',f.available?(ready?'Student-t + scenario paths · UNCALIBRATED':'Student-t baseline · UNCALIBRATED'):'WAIT · missing inputs');
+ set('agreementExplain',ready?'Primary estimate blends Student-t and scenario paths 50/50. Gaussian is a comparator only. Models share inputs; they are not independent votes.':'Authenticated BRTI Student-t baseline. Path estimates are not available.');
+ set('modelMethod',f.available?(ready?'50/50 Student-t + stochastic paths':'Student-t settlement baseline'):'Awaiting authenticated BRTI');
+ set('pathStatus',ready?String(path.paths)+' simulated paths · PAPER ONLY':'Path model unavailable');
+ set('pathStudent',pct(path.student_t_prob_above??f.baseline_prob_above));set('pathGaussian',pct(ready?path.gaussian_prob_above:null));set('pathModel',pct(ready?path.path_prob_above:null));set('pathCombined',pct(f.available?f.prob_above:null));
+ const pathRows=[['Final 60-second average','settlement_average'],['Terminal BRTI','terminal_price'],['Maximum BRTI','maximum_price'],['Minimum BRTI','minimum_price']];
+ $('pathDistribution').innerHTML=ready?pathRows.map(([label,key])=>{const v=path[key]||{};return '<tr><td>'+safe(label)+'</td><td>'+money(v.p05)+'</td><td>'+money(v.p50)+'</td><td>'+money(v.p95)+'</td></tr>'}).join(''):'<tr><td colspan="4">No path estimates available</td></tr>';
+ set('pathUpper',ready?money(path.upper_barrier)+' · '+pct(path.upper_hit_probability):'—');set('pathLower',ready?money(path.lower_barrier)+' · '+pct(path.lower_hit_probability):'—');
+ const secondsText=v=>Number.isFinite(v)?fmt(v,0)+' sec':'—';
+ set('pathUpperTime',secondsText(ready?path.upper_hit_time_seconds_conditional:null));set('pathLowerTime',secondsText(ready?path.lower_hit_time_seconds_conditional:null));
+ const labels={driftless:'Driftless',trend:'Directional drift',mean_reversion:'Mean reversion',jump_volatility:'Jumps / variable volatility'};
+ $('pathRegimes').innerHTML=ready?Object.entries(path.regime_probabilities||{}).map(([key,v])=>'<tr><td>'+safe(labels[key]||key)+'</td><td>'+pct(v)+'</td></tr>').join(''):'<tr><td colspan="2">No scenario estimates</td></tr>';
+ set('pathNote',ready?'Hypothetical uncalibrated scenario weights. Barriers are one minute of modeled volatility away from BRTI. Passage times are conditional on reaching the barrier. No contract resale price is predicted.':(path.reason||'Awaiting authenticated BRTI and volatility.'));
+ const flow=s.market_microstructure||{};
+ set('flowStatus',flow.available?(flow.venues||[]).join(' · '):'Flow warming / unavailable');set('flowOfi',pct(flow.ofi_30));set('flowCvd',pct(flow.CVD_norm_90s));set('flowObi',pct(flow.OBI_spot));set('flowAgreement',flow.confirmed_direction||'Unresolved');
+ $('flowRows').innerHTML=Object.entries(flow.D_spot_by_venue||{}).map(([venue,v])=>'<tr><td>'+safe(venue)+'</td><td>'+fmt(v.bid_10bps_btc)+'</td><td>'+fmt(v.ask_10bps_btc)+'</td></tr>').join('')||'<tr><td colspan="3">No fresh depth</td></tr>';
  set('spotMetricSource',s.mode==='DEMO'?'BTC Spot · Synthetic':'BTC Index · CF Benchmarks BRTI');
  set('spotLabel',s.mode==='DEMO'?'Synthetic test price':'Authenticated BRTI benchmark');
  set('spot',money(s.spot));set('strike',money(m?.target));set('strikeSub',m?.target?'Published by Kalshi':'Not published / unavailable');set('marketProb',cents(m?.market_mid));set('modelProb',pct(f?.prob_above));
@@ -196,45 +179,6 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},sc
   set('brtiFinal',qavg?money(Number(qavg.value_usd))+' · '+qavg.window_size+'/60 ticks · '+(qavg.is_full_60?'FULL OBSERVED WINDOW':'PARTIAL, NOT SETTLEMENT'):'—');
   const seen=br.first_observed_market;
   set('brtiStrike',seen?('First AXIOM REST observation of '+shortTicker(seen.ticker)+' target '+money(Number(seen.target_usd))+' at '+new Date(seen.axiom_first_observed_at_ms).toLocaleTimeString()+'. Exchange first-publication time is NOT verified.'):'No verified first-publication time; awaiting first AXIOM observation of an active Kalshi contract.');
-  const sh=s.research_shadow||{};set('shadowSide',sh.available?sh.side:'WAIT','signal '+directionClass(sh.side));set('shadowZ',fmt(sh.z_score,3));set('shadowBars',sh.vol_minutes??'—');set('shadowReason',sh.reason||'Research model unavailable; not used for trading decisions');
- const dyn=s.btc_signals||{},plan=s.trade_decision||{};
-  set('dynZ',fmt(dyn.distance_volatility_z,3));set('dynAccel',fmt(dyn.acceleration_bps_per_min,3));
-  set('dynTouch',pct(dyn.target_touch_probability));set('dynMove',pct(dyn.movement_2m_probability_5bp));
-  set('dynEarly',fmt(dyn.early_displacement_bps,2));set('dynReversal',dyn.first_two_minute_reversal_flag||'—');
-  set('dynRef',dyn.available?dyn.price_reference+' · '+money(dyn.reference_value)+' · long-memory volatility '+pct(dyn.volatility_1m_long)+(dyn.settlement_proxy_warning?' · index unavailable':' · authenticated current BRTI reference'):dyn.reason||'No fresh signals');
-  set('decisionAction',plan.action||'WAIT','signal '+directionClass(plan.side));set('decisionReason',plan.reason||'No qualifying entry');
-  const bin=s.binance_intelligence||{},lag=s.binance_kalshi_delay||{};
-  set('binanceSpot',bin.status==='STREAMING'?money(bin.spot_price):bin.status||'NO DATA');
-  set('binanceAge',Number.isFinite(bin.spot_source_age_seconds)?fmt(bin.spot_source_age_seconds,2)+' sec / '+fmt(bin.spot_source_receipt_ms,0)+' ms':'—');
-  set('binanceMove',Number.isFinite(lag.measured_binance_move_bps)?fmt(lag.measured_binance_move_bps,2):'—');
-  set('binanceKalshiMove',cents(lag.kalshi_yes_mid_change));
-  set('binanceBookGap',Number.isFinite(lag.book_observation_gap_seconds)?fmt(lag.book_observation_gap_seconds,2)+' sec':'—');
-  set('binanceEntry',cents(lag.entry_ask_size_adjusted));
-  set('binanceLagAction',lag.action||'WAIT','signal '+directionClass(lag.side));
-  set('binanceLagReason',lag.reason||'No synchronized Binance and Kalshi market inputs');
-  const timeline=s.intracontract||{},last=timeline.last_move||{},resale=s.resale_setup||{},exit=s.resale_position_review||{};
-  set('resaleMidMove',Number.isFinite(last.yes_midpoint_change)?((last.yes_midpoint_change>=0?'+':'')+cents(last.yes_midpoint_change)):'—');
-  set('resaleBtcMove',Number.isFinite(last.btc_reference_change_bps)?((last.btc_reference_change_bps>=0?'+':'')+fmt(last.btc_reference_change_bps,2)+' bp'):'—');
-  set('resaleElapsed',Number.isFinite(last.observed_seconds)?fmt(last.observed_seconds,1)+' sec':'—');
-  set('resaleLargest',cents(timeline.max_observed_yes_mid_move));
-  const change=last.yes_bid_level_change||{};
-  set('resaleBookChange',Number.isFinite(change.net_addition_contracts)?fmt(change.net_addition_contracts,0)+' / '+fmt(change.net_removal_contracts,0):'—');
-  set('resaleImbalance',pct(last.imbalance_change));
-  set('resaleRejection',timeline.rejection_proxy||'NONE');
-  set('resaleAction',resale.action||'WAIT','signal '+directionClass(resale.side));
-  set('resaleAsk',cents(resale.entry_ask));set('resaleBreakEven',cents(resale.break_even_exit_bid));
-  set('resaleReason',resale.reason||'No qualifying observed quote movement');
-  set('resaleExitAction',exit.action||'WAIT','signal '+directionClass(exit.side));
-  set('resaleExitBid',cents(exit.current_sell_bid));
-  set('resaleNet',Number.isFinite(exit.estimated_net_per_paper_contract)?money(exit.estimated_net_per_paper_contract):'—');
-  set('resaleExitReason',exit.reason||'No current depth-backed paper exit');
-  const quoteModel=s.contract_repricing||{};
-  set('quoteForecastMove',Number.isFinite(quoteModel.predicted_yes_mid_change_30s)?
-      (quoteModel.predicted_yes_mid_change_30s>=0?'+':'')+cents(quoteModel.predicted_yes_mid_change_30s):'—');
-  set('quoteForecastMid',cents(quoteModel.predicted_yes_mid_30s));
-  set('quoteForecastSide',quoteModel.direction||'WAIT');
-  set('quoteForecastSamples',quoteModel.training_transitions??0);
-  set('quoteForecastReason',quoteModel.reason||'Awaiting observed real quote transitions');
   const book=s.orderbook||{},dp=s.depth_opportunity||{},ex=s.execution_intelligence||{},sel=dp.selected||{};
  set('bookStatus',book.available?`Current aggregated price levels · ${(book.received_at?new Date(book.received_at*1000).toLocaleTimeString():'time unavailable')}`:`WAIT · ${book.reason||'No valid order-book depth'}`);
  set('bookYesLevels',book.available?(book.levels?.YES??0):'—');set('bookNoLevels',book.available?(book.levels?.NO??0):'—');
@@ -242,10 +186,9 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},sc
  const row=(x)=>`<tr><td>${cents(x.price)}</td><td>${fmt(x.size,2)}</td></tr>`;
  $('bookBidRows').innerHTML=book.available?(book.bids?.YES||[]).map(row).join('')||'<tr><td colspan="2">No YES bids</td></tr>':'<tr><td colspan="2">No reliable full depth</td></tr>';
  $('bookAskRows').innerHTML=book.available?(book.asks?.YES||[]).map(row).join('')||'<tr><td colspan="2">No YES asks</td></tr>':'<tr><td colspan="2">No reliable full depth</td></tr>';
- set('depthSide',dp.side||'WAIT','signal '+directionClass(dp.side));set('depthCost',cents(sel.ask_sweep?.average_price));set('depthEdge',pct(sel.net_estimated_model_minus_cost));
+ set('depthSide',dp.side||'WAIT','signal '+directionClass(dp.side));set('depthCost',cents(sel.entry_price));set('depthEdge',pct(o.edge));
  set('depthReason',dp.reason||'Waiting for fresh independently assessed depth');set('execAction',ex.action||'WAIT','signal '+directionClass(ex.side));set('execReason',ex.reason||'No qualified order-book execution guidance');
- const pex=s.paper_position_execution||{};set('paperExecAction',pex.action||'WAIT','signal '+directionClass(pex.side));set('paperExecReason',pex.reason||'No open simulated paper position; this does not track real Kalshi holdings');
- set('scalpSide',sc.side||'WAIT','signal '+directionClass(sc.side));set('scalpEntry',money(sc.entry));set('scalpAtr',money(sc.atr));set('scalpStop',money(sc.stop));set('scalpTarget',money(sc.target));set('scalpReason',sc.reason||'No spot setup');
+ const pex=s.paper_exit||{};set('paperExecAction',s.paper_exit?'PAPER EXIT':'—');set('paperExecReason',pex.exit_reason||'No paper exit on this snapshot');
  let call=(s.calls||[]).find(x=>x.ticker===m?.ticker);set('firstCall',call?`${call.side} ${pct(call.probability)}`:'WATCHING','direction '+directionClass(call?.side));set('holdTime',call?'LOCKED':s.watch?`${s.watch.held_seconds}s / 10s`:'—');
  set('gateExplanation',call?'First call is frozen for this market and will be scored against the official result.':s.watch?`Threshold crossed for ${s.watch.side}. The signal must remain over 85% for 10 seconds across fresh polls.`:'A first call is recorded only after the model stays at least 85% confident on the same side for 10 seconds.');
  const ledgerReady=s.ledger_available!==false;
