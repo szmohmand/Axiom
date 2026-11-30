@@ -153,6 +153,11 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  set('consensusInfo',f.available?(ready?'Student-t + scenario paths · UNCALIBRATED':'Student-t baseline · UNCALIBRATED'):'WAIT · missing inputs');
  set('agreementExplain',ready?'Primary estimate blends Student-t and scenario paths 50/50. Gaussian is a comparator only. Models share inputs; they are not independent votes.':'Authenticated BRTI Student-t baseline. Path estimates are not available.');
  set('modelMethod',f.available?(ready?'50/50 Student-t + stochastic paths':'Student-t settlement baseline'):'Awaiting authenticated BRTI');
+ if(s.mode==='DEMO'){
+   set('modelMethod','Synthetic demo consensus');
+   set('consensusInfo','DEMO · synthetic forecast');
+   set('agreementExplain','The synthetic demo uses the legacy demo ensemble. Authenticated live BRTI path forecasts are not available in demo mode.');
+ }
  set('pathStatus',ready?String(path.paths)+' simulated paths · PAPER ONLY':'Path model unavailable');
  set('pathStudent',pct(path.student_t_prob_above??f.baseline_prob_above));set('pathGaussian',pct(ready?path.gaussian_prob_above:null));set('pathModel',pct(ready?path.path_prob_above:null));set('pathCombined',pct(f.available?f.prob_above:null));
  const pathRows=[['Final 60-second average','settlement_average'],['Terminal BRTI','terminal_price'],['Maximum BRTI','maximum_price'],['Minimum BRTI','minimum_price']];

@@ -83,12 +83,19 @@ def run():
                         timeout=15000
                     )
                     assert "No real orders are placed" in page.locator("body").inner_text()
-                    for selector in ("#binanceLeadSection","#binanceSpot","#binanceLagAction","#binanceLagReason", "#resaleIntelligenceSection","#resaleMidMove","#resaleBtcMove","#resaleBookChange","#resaleAction","#resaleReason","#resaleBreakEven","#resaleExitAction", "#contractQuoteForecastSection","#quoteForecastMove","#quoteForecastMid","#quoteForecastSamples","#quoteForecastReason", "#decisionSignalsSection","#dynZ","#dynAccel","#dynTouch","#dynMove","#dynRef","#decisionAction","#decisionReason", "#liveBRTISection", "#brtiValue", "#brtiState", "#bookStatus", "#bookBidRows tr", "#bookAskRows tr",
-                                     "#depthSide", "#execAction", "#scalpSide", "#forecastSide",
-                                     "#engineRows tr", "#chart", "#paperYes", "#paperNo"):
+                    for selector in ("#stochasticPathSection", "#pathStudent", "#pathGaussian", "#pathModel",
+                                     "#pathCombined", "#pathDistribution", "#pathUpper", "#pathLower",
+                                     "#pathRegimes", "#flowSection", "#flowOfi", "#flowRows",
+                                     "#liveBRTISection", "#brtiValue", "#brtiState", "#bookStatus",
+                                     "#bookBidRows tr", "#bookAskRows tr", "#depthSide", "#execAction",
+                                     "#forecastSide", "#engineRows tr", "#chart", "#paperYes", "#paperNo"):
                         assert page.locator(selector).count()>0, selector
+                    for selector in ("#binanceLeadSection", "#resaleIntelligenceSection",
+                                     "#contractQuoteForecastSection", "#decisionSignalsSection",
+                                     "#scalpSide", "#shadowSide"):
+                        assert page.locator(selector).count()==0, selector
                     assert page.locator("#paperYes").is_disabled()
-                    assert page.locator("#decisionReason").inner_text().strip()
+                    assert page.locator("#execReason").inner_text().strip()
                     assert page.locator("#paperNo").is_disabled()
                     data = page.evaluate("""() => ({
                       bodyWidth:document.body.scrollWidth,
@@ -119,12 +126,12 @@ def run():
                     }""")
                     assert consensus["valid"] and consensus["mean"], consensus
                     assert consensus["backendMethod"]=="experimental-equal-weight-mean-consensus", consensus
-                    assert "equal-weight mean" in consensus["method"], consensus
-                    assert consensus["count"].startswith(
-                        f'Agree {consensus["agreement"]}/{consensus["active"]} · '), consensus
+                    assert "Synthetic" in consensus["method"], consensus
+                    assert "synthetic" in consensus["detail"].lower(), consensus
+                    assert "DEMO" in consensus["count"], consensus
+                    assert page.locator("#pathStatus").inner_text() == "Path model unavailable"
+                    assert page.locator("#pathModel").inner_text() == "—"
                     assert 0<=consensus["agreement"]<=consensus["active"], consensus
-                    assert "does not automatically switch to WAIT" in consensus["detail"], consensus
-                    assert "disagreement >30 points forces WAIT" not in consensus["detail"], consensus
                     assert data["action"] in ("WAIT","ENTER"),data
                     assert not script_errors, "Dashboard JavaScript error(s): " + repr(script_errors)
                     screenshot=str(Path.cwd()/f"axiom-{name}-ui-acceptance.png")
