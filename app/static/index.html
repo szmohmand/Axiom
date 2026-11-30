@@ -81,6 +81,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
         <div class="progress"><div id="probBar"></div></div><div class="pair"><div class="info-cell"><div class="label">ABOVE likelihood</div><b id="above">—</b></div><div class="info-cell"><div class="label">BELOW likelihood</div><b id="below">—</b></div></div>
         <div class="explain" id="forecastReason">Waiting for enough data. This forecast is not independently calibrated.</div>
       </div>
+      <div class="card"><div class="card-head"><div class="card-title">Kalshi order book</div><span class="pill">AGGREGATED BIDS</span></div>
         <div class="label" id="bookStatus">Waiting for full order book</div>
         <div class="pair"><div class="info-cell"><div class="label">YES bid levels</div><b id="bookYesLevels">—</b></div><div class="info-cell"><div class="label">NO bid levels</div><b id="bookNoLevels">—</b></div></div>
         <div class="pair"><div class="info-cell"><div class="label">Bid volume imbalance · within 5¢</div><b id="bookImbalance">—</b></div><div class="info-cell"><div class="label">Snapshot source</div><b>Kalshi order book</b></div></div>
@@ -141,8 +142,8 @@ function paintChart(candles,target){const el=$('chart'),rect=el.getBoundingClien
  c.strokeStyle='#253047';c.lineWidth=1;c.font='10px system-ui';c.fillStyle='#8797b2';for(let n=0;n<5;n++){const p=lo+(hi-lo)*n/4,yp=y(p);c.beginPath();c.moveTo(pad.l,yp);c.lineTo(W-pad.r+4,yp);c.stroke();c.fillText(fmt(p,0),W-pad.r+8,yp+3)}
  const bw=Math.max(2,Math.min(9,plotW/data.length*.6));data.forEach((a,i)=>{let xx=x(i);const up=a.close>=a.open;c.strokeStyle=up?'#37d7a3':'#ff7188';c.fillStyle=up?'#37d7a3':'#ff7188';c.lineWidth=1;c.beginPath();c.moveTo(xx,y(a.high));c.lineTo(xx,y(a.low));c.stroke();const top=Math.min(y(a.open),y(a.close));c.fillRect(xx-bw/2,top,bw,Math.max(1.5,Math.abs(y(a.open)-y(a.close))))});
  if(target&&target>lo&&target<hi){c.strokeStyle='#e8bf83';c.setLineDash([5,5]);c.lineWidth=1.3;c.beginPath();c.moveTo(pad.l,y(target));c.lineTo(W-pad.r,y(target));c.stroke();c.setLineDash([])}
- let e=data[0].close;c.strokeStyle='#8ca5ff';c.lineWidth=1.65;c.beginPath();data.forEach((v,i)=>{e=i?(.2*v.close+.8*e):e;if(i===0)c.moveTo(x(i),y(e));else c.lineTo(x(i),y(e))});c.stroke();c.fillStyle='#8797b2';c.font='10px system-ui';c.fillText('60m ago',pad.l,H-4);c.fillText('now',W-pad.r-21,H-4)}
-function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},sc=s.scalp||{},st=s.stats||{};
+ c.fillStyle='#8797b2';c.font='10px system-ui';c.fillText('60m ago',pad.l,H-4);c.fillText('now',W-pad.r-21,H-4)}
+function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st=s.stats||{};
  const status=s.status||'ERROR';set('status',status,status==='LIVE'?'pill live':status==='DEMO'?'pill demo':'pill err');set('mode',s.mode==='DEMO'?'SYNTHETIC DATA':'REAL FEEDS',s.mode==='DEMO'?'pill demo':'pill');
  set('marketTitle',m?`Current Kalshi BTC 15-minute contract · ${m.title}`:'No active KXBTC15M contract available');set('marketTicker',shortTicker(m?.ticker));
  const engines=s.engines||[]; const scores=(s.engine_scores||{}).scores||[];
