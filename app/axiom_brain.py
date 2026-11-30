@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import json
 import logging
 import math
+import os
 import statistics
 import threading
 import time
@@ -15,6 +16,7 @@ import time
 from .orderbook import current_book, sweep
 from .settlement_probability import forecast as brti_settlement_forecast, _student_t_cdf, NU
 from .path_forecast import analyze as analyze_paths
+from .storage import Ledger
 
 VENUES = ("coinbase", "kraken", "bitstamp")
 URLS = {
@@ -711,212 +713,170 @@ def _brti_breakout(bars, direction):
     return None
 
 
-def _exit_signal(open_side, book, flow, remaining):
-    if open_side not in ("YES", "NO") or remaining > 150:
-        return None
-    bid = book.get("best",{}).get(open_side,{}).get("bid")
-    if bid is None or bid >= .50:
-        return None
-    cvd = flow.get("CVD_norm_60s") if isinstance(flow,dict) else None
-    reversed_flow = (cvd is not None and
-                     ((open_side == "YES" and cvd < -.05) or
-                      (open_side == "NO" and cvd > .05)))
-    return {"action": "SELL_CANDIDATE", "side": open_side,
-            "reason": "CVD_SIGN_FLIP" if reversed_flow else "TIME_STOP",
-            "live_bid": bid, "paper_execution_performed": False}
+# Optional paper-policy restrictions. The default covers the entire open
+# 15-minute contract and does not suppress decisions around news releases.
+PAPER_MIN_REMAINING_SECONDS = float(os.environ.get("PAPER_MIN_REMAINING_SECONDS", "0"))
+PAPER_MAX_REMAINING_SECONDS = float(os.environ.get("PAPER_MAX_REMAINING_SECONDS", "900"))
+PAPER_NEWS_BLACKOUT_ENABLED = os.environ.get("PAPER_NEWS_BLACKOUT_ENABLED", "0") == "1"
+if not (0 <= PAPER_MIN_REMAINING_SECONDS <= PAPER_MAX_REMAINING_SECONDS <= 900
+        and PAPER_MAX_REMAINING_SECONDS > 0):
+    raise ValueError("Invalid optional paper entry timing configuration")
+
+
+def _probability(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v) and 0 <= v <= 1)
+
+
+def _legacy_context(market, candles, five, flow, now, tape):
+    """Historical setup context only; never called to approve or select a side."""
+    macro, twap = _et_windows(now)
+    history = tape.snapshot(market, now) if tape else {}
+    structure = (_bars_usable(candles, now, 61, 60)
+                 and _bars_usable(five, now, 12, 300))
+    regime = _regime(candles, five) if structure else "WARMING"
+    tags = []
+    if twap:
+        tags.append("TWAP_WINDOW_CONTEXT")
+    if regime == "SQUEEZE":
+        tags.append("COMPRESSION_CONTEXT")
+    if flow.get("outlier_venue") is not None:
+        tags.append("VENUE_DISPERSION_CONTEXT")
+    breakout = {}
+    if structure:
+        breakout = {d: _brti_breakout(candles, d) for d in ("UP", "DOWN")}
+    return {"available": True, "tags": tags, "regime": regime,
+            "compression_breakout": breakout,
+            "twap_window": twap, "macro_window": macro,
+            "twap_cvd_5m": flow.get("CVD_norm_5m"),
+            "sweep_fade_quote_jump_20s": history.get("mid_jump_20s"),
+            "venue_dispersion": flow.get("delta_venue_pct"),
+            "depth_depletion": flow.get("depth_depletion"),
+            "taker_buy_share_90s": flow.get("taker_buy_share_90s"),
+            "taker_sell_share_90s": flow.get("taker_sell_share_90s"),
+            "eligibility_role": "metadata_only"}
 
 
 def decide(market, brti, candles, five, book, flow, now, *,
            tape=None, open_side=None):
-    """One read-only direction; exchange prices only measure dispersion."""
+    """Read-only paper policy: forecast independently; compare theoretical
+    policy continuation values to observed one-contract ask depth.
+    No legacy setup, quote move or real order participates in direction.
+    """
     out = {"action": "WAIT", "setup_type": "NONE", "fair_prob": None,
            "fair_prob_side": "YES", "entry_price": None, "take_profit": None,
            "invalidation_rule": None, "invalidation_price": None,
            "kill_switch_triggered": False, "exit_signal": None,
            "side": None, "reason": "Awaiting authenticated BRTI",
-           "regime": "CHOP", "price_source": "CF_BENCHMARKS_BRTI",
+           "regime": "WARMING", "price_source": "CF_BENCHMARKS_BRTI",
            "order_placed": False, "read_only": True,
            "prob_above": None, "prob_below": None,
-           "forecast_available": False, "model_method": None}
-    if not isinstance(market, dict):
+           "forecast_available": False, "model_method": None,
+           "paper_continuation_values": None, "paper_net_edge": None,
+           "forecast_direction": None}
+    if (not isinstance(market, dict) or not isinstance(market.get("ticker"), str)
+            or not market["ticker"].startswith("KXBTC15M-")):
+        out["reason"] = "Invalid official contract"
         return out
-    # Existing paper positions still receive a read-only time-stop signal
-    # even if settlement probability is temporarily unavailable.
-    remaining = market["close_ts"]-now
-    if current_book(book,market["ticker"],now,15):
-        out["exit_signal"] = _exit_signal(open_side,book,flow,remaining)
-        if out["exit_signal"]:
-            out["kill_switch_triggered"] = True
-            out["reason"] = out["exit_signal"]["reason"]
-            return out
     fair = brti_settlement_forecast(market, brti, candles, now)
-    if not fair.get("available"):
+    if not fair.get("available") or not _probability(fair.get("prob_above")):
         out["reason"] = fair.get("reason", "Authenticated BRTI unavailable")
         return out
-    out.update(prob_above=fair["prob_above"], prob_below=fair["prob_below"],
-               fair_prob=fair["prob_above"], forecast_available=True,
-               model_method=fair["method"], reason="No qualifying Phase 2 setup")
-    # Paper/read-only alternative model; retain the independent baseline.
+    p0 = fair["prob_above"]
+    out.update(prob_above=p0, prob_below=1-p0, fair_prob=p0,
+               forecast_available=True, model_method=fair["method"],
+               baseline_prob_above=p0)
     try:
         path = analyze_paths(market, brti, candles or [], flow, now, fair)
-    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
         path = {"available": False, "reason": str(exc)}
     out["stochastic_paths"] = path
-    if path.get("available"):
-        # Fixed illustrative blend; not fitted or validated as a trading edge.
-        combined = round((fair["prob_above"] + path["path_prob_above"])/2, 5)
-        out.update(prob_above=combined, prob_below=round(1-combined,5),
-                   fair_prob=combined, model_method="student_t_and_scenario_path_blend",
-                   baseline_prob_above=fair["prob_above"])
-    macro, twap = _et_windows(now)
-    if macro:
-        out.update(kill_switch_triggered=True,
-                   reason="08:30/10:00 ET macro blackout (+/-5 minutes)")
+    if path.get("available") and _probability(path.get("path_prob_above")):
+        combined = (p0 + path["path_prob_above"])/2
+        out.update(prob_above=combined, prob_below=1-combined,
+                   fair_prob=combined,
+                   model_method="student_t_and_scenario_path_blend")
+    p = out["prob_above"]
+    out["forecast_direction"] = ("ABOVE" if p > .5 else
+                                 "BELOW" if p < .5 else "NEUTRAL")
+    # A metadata failure cannot change any probability, eligibility or side.
+    try:
+        meta = _legacy_context(market, candles or [], five or [],
+                               flow if isinstance(flow, dict) else {}, now, tape)
+    except Exception as exc:
+        meta = {"available": False, "reason": str(exc), "tags": [],
+                "eligibility_role": "metadata_only"}
+    out["legacy_setup_context"] = meta
+    out["regime"] = meta.get("regime", "WARMING")
+
+    # The modeled liquidation proceeds are expectations, not probabilities
+    # or observed future bids. A separate hold component anchors the value.
+    proceeds = path.get("hypothetical_policy_proceeds")
+    if (not path.get("available") or not isinstance(proceeds, dict)
+            or not all(_probability(proceeds.get(s)) for s in ("YES", "NO"))
+            or not _probability(path.get("upper_hit_probability"))
+            or not _probability(path.get("lower_hit_probability"))
+            or _positive(path.get("upper_barrier")) is None
+            or _positive(path.get("lower_barrier")) is None):
+        out["reason"] = "Paper path-policy valuation unavailable"
         return out
-    if not 180 <= remaining <= 720:
-        out["reason"] = "Outside 3-12 minute entry window"
+    values = {"YES": (p0 + proceeds["YES"])/2,
+              "NO": ((1-p0) + proceeds["NO"])/2}
+    out["paper_continuation_values"] = values
+    out["paper_value_assumption"] = (
+        "Equal mix of baseline settlement and scenario model-mark liquidation "
+        "proceeds. Uncalibrated, not future executable quotes.")
+    if open_side in ("YES", "NO"):
+        out["reason"] = "Existing paper position; independent exit engine"
         return out
-    # Short-history setups still require fresh, contiguous authentic BRTI
-    # candles; they do not require the 60-minute compression/regime window.
-    if not _bars_usable(candles,now,31,60):
-        out["reason"] = "Awaiting fresh contiguous BRTI minute history"
+    remaining = float(market["close_ts"])-now
+    if not PAPER_MIN_REMAINING_SECONDS <= remaining <= PAPER_MAX_REMAINING_SECONDS:
+        out["reason"] = "Outside optional configured paper entry interval"
         return out
-    structure_ready = (_bars_usable(candles,now,61,60) and
-                       _bars_usable(five,now,12,300))
-    out["regime"] = _regime(candles,five) if structure_ready else "WARMING"
-    if not current_book(book,market["ticker"],now,15):
-        out["reason"] = "Stale or incomplete Kalshi book"
+    if PAPER_NEWS_BLACKOUT_ENABLED and _et_windows(now)[0]:
+        out["reason"] = "Optional configured news blackout"
         return out
-    if not isinstance(flow,dict) or not flow.get("available"):
+    if not isinstance(flow, dict) or flow.get("available") is not True:
         out["reason"] = "USD constituent order flow not healthy"
         return out
-    spot = _positive(brti.get("latest_value_usd"))
-    if spot is None:
+    if not current_book(book, market["ticker"], now, 15):
+        out["reason"] = "Stale or incomplete Kalshi book"
         return out
-    history = tape.snapshot(market,now) if tape else {}
-    delta_venue = flow.get("delta_venue")
-    venue_pct = flow.get("delta_venue_pct")
-    outlier = flow.get("outlier_venue")
-    if flow.get("synthetic_price") is not None:
-        out["delta_BRTI"] = spot - flow["synthetic_price"]
-    out["delta_venue"] = delta_venue
-    out["OBI_spot"] = flow.get("OBI_spot")
-    out["D_spot"] = flow.get("D_spot")
-    out["CVD_norm_90s"] = flow.get("CVD_norm_90s")
-    out["rho_trade"] = flow.get("rho_trade")
-    # Candidate selection is deterministic and mutually exclusive.
-    setup = None
-    direction = None
-    invalidation = None
-    details = {}
-    if twap:
-        # Institutional TWAP window: no contrarian sweep fades.
-        cvd5 = flow.get("CVD_norm_5m")
-        rho = flow.get("rho_trade")
-        if (abs(spot/market["target"]-1) <= .0012 and
-            flow.get("cvd_5m_span",0) >= 240 and
-            cvd5 is not None and abs(cvd5) > .28 and
-            rho is not None and rho > .22):
-            setup = "US_SESSION_TWAP_DRIFT"
-            direction = "UP" if cvd5 > 0 else "DOWN"
-            invalidation = {"type": "BRTI_STRIKE_BAND_OR_CVD_FLIP",
-                            "strike": market["target"], "max_deviation_bps":12,
-                            "cvd_window_seconds":300}
-            details = {"cvd_norm_5m": cvd5, "rho_trade":rho}
-    else:
-        # Sweep fade is explicitly contrarian to a Kalshi quote jump,
-        # not contrarian to a fabricated exchange-based BTC price.
-        jump = history.get("mid_jump_20s")
-        if (jump is not None and abs(jump) >= .14 and
-            venue_pct is not None and venue_pct > .0008 and
-            delta_venue is not None and
-            abs(out["delta_BRTI"]) < .35*delta_venue and
-            outlier in (flow.get("depth_depletion") or {})):
-            venue_mid = flow["venue_midpoints"][outlier]
-            median = flow["synthetic_price"]
-            outlier_up = venue_mid > median
-            # Kalshi YES quote movement must match the swept spot venue.
-            if ((jump > 0 and outlier_up) or (jump < 0 and not outlier_up)):
-                depleted = ("ask" if outlier_up else "bid")
-                depletion = flow["depth_depletion"][outlier][depleted]
-                if depletion["below_half_for_15s"]:
-                    setup = "SINGLE_VENUE_SWEEP_FADE"
-                    direction = "DOWN" if jump > 0 else "UP"
-                    invalidation = {"type":"BRTI_CONFIRMED_VENUE_EXTENSION",
-                                    "venue":outlier,
-                                    "brti_reference_usd":spot,
-                                    "beyond_outlier_usd":venue_mid}
-                    details = {"kalshi_mid_jump_20s":round(jump,4),
-                               "depth_ratio":depletion["ratio_to_normal"]}
-        if setup is None and structure_ready and out["regime"] == "SQUEEZE":
-            sigma_5s = _positive(brti.get("brti_sigma_5s_3m"))
-            sigma_1m = _implied_minute_sigma(market, book, spot, now)
-            quartile = _positive(history.get("implied_sigma_quartile_24h"))
-            iv_ready = history.get("implied_history_ready") is True
-            # No 24h samples yet: remain filtered, not permanently blocked or
-            # allowed through unchecked. Use only measured BRTI volatility.
-            brti_sigma = _positive(fair.get("volatility_1m"))
-            iv_ceiling = (quartile if iv_ready else
-                          min(COLD_START_IV_MAX_1M, .85*brti_sigma)
-                          if brti_sigma is not None else None)
-            out["iv_guard"] = "24h_bottom_quartile" if iv_ready else "cold_start_ceiling"
-            out["iv_ceiling_1m"] = iv_ceiling
-            out["implied_sigma_1m"] = sigma_1m
-            ratio_depth = [
-                x["ratio_to_normal"]
-                for side in (flow.get("depth_depletion") or {}).values()
-                for x in side.values()
-                if x["ratio_to_normal"] is not None and x["ratio_to_normal"]>0]
-            if (sigma_5s is not None and sigma_1m is not None and
-                iv_ceiling is not None and sigma_1m <= iv_ceiling and
-                ratio_depth and flow.get("cvd_90s_span",0) >= 75 and
-                flow.get("trade_count_90s",0) >= 30):
-                thinning = min(2.,max(1.,1./statistics.median(ratio_depth)))
-                r_sigma = sigma_5s*math.sqrt(12)/sigma_1m*thinning
-                out["R_sigma"] = round(r_sigma,6)
-                if r_sigma > 1.65:
-                    share_up = flow.get("taker_buy_share_90s") or 0
-                    share_dn = flow.get("taker_sell_share_90s") or 0
-                    direction = ("UP" if share_up >= .65 else
-                                 "DOWN" if share_dn >= .65 else None)
-                    boundary = _brti_breakout(candles,direction)
-                    if boundary is not None:
-                        setup = "COMPRESSION_BREAKOUT"
-                        invalidation = {"type":"BRTI_CLOSE_BACK_INSIDE_RANGE",
-                                        "level_usd":boundary,
-                                        "direction":direction}
-                        details = {"R_sigma":round(r_sigma,6),
-                                   "implied_sigma_1m":sigma_1m,
-                                   "implied_sigma_q25_24h":quartile if iv_ready else None,
-                                   "implied_sigma_ceiling_1m":iv_ceiling,
-                                   "iv_guard":out["iv_guard"],
-                                   "taker_share_90s":max(share_up,share_dn)}
-    if setup is None or direction is None:
-        out["reason"] = ("No qualified TWAP drift" if twap else
-                         "No qualified compression breakout or one-venue sweep fade")
+    out.update(delta_venue=flow.get("delta_venue"),
+               OBI_spot=flow.get("OBI_spot"), D_spot=flow.get("D_spot"),
+               CVD_norm_90s=flow.get("CVD_norm_90s"),
+               rho_trade=flow.get("rho_trade"))
+
+    candidates = {}
+    for side in ("YES", "NO"):
+        fill = sweep(book, side, "BUY", 1.)
+        ask = fill.get("average_price")
+        if not fill.get("complete") or not _probability(ask) or not 0 < ask < 1:
+            continue
+        fee = Ledger.paper_fee(ask)
+        candidates[side] = {"entry_price": ask, "entry_fee": fee,
+                            "modeled_value": values[side],
+                            "net_modeled_edge": values[side]-ask-fee}
+    out["paper_candidates"] = candidates
+    if not candidates:
+        out["reason"] = "No complete one-contract paper ask depth"
         return out
-    side = "YES" if direction == "UP" else "NO"
-    ask_fill = sweep(book,side,"BUY",1.)
-    ask = ask_fill.get("average_price")
-    lo,hi = ((.18,.35) if setup == "SINGLE_VENUE_SWEEP_FADE" else
-             (.28,.44) if setup == "US_SESSION_TWAP_DRIFT" else (.18,.45))
-    if not ask_fill["complete"] or ask is None or not lo <= ask <= hi:
-        out["reason"] = "Target-side Kalshi ask outside setup-specific entry range"
+    # Quotes supply costs, never momentum or a directional model input.
+    side = max(candidates, key=lambda s: candidates[s]["net_modeled_edge"])
+    candidate = candidates[side]
+    if candidate["net_modeled_edge"] <= 0:
+        out["reason"] = "No positive modeled paper-policy edge after estimated fee"
         return out
-    probability = out["prob_above"] if side == "YES" else out["prob_below"]
-    # Preserve Phase 1's positive after-fee entry rule, without a flat edge wall.
-    import decimal
-    dprice = decimal.Decimal(str(ask))
-    fee = float((decimal.Decimal(".07")*dprice*(1-dprice)*100).to_integral_value(
-        rounding=decimal.ROUND_CEILING)/100)
-    if probability <= ask+fee:
-        out["reason"] = "BRTI fair probability does not cover ask and entry fee"
-        return out
-    out.update(action="BUY_"+side, setup_type=setup,
-               fair_prob=probability, fair_prob_side=side,
-               entry_price=round(ask,4),
-               take_profit=round(max(.60,min(.85,probability)),4),
-               invalidation_rule=invalidation, side=side,
-               details=details,
-               reason="Phase 2 setup and BRTI fair value aligned")
+    barrier = path["upper_barrier"] if side == "YES" else path["lower_barrier"]
+    hit = (path["upper_hit_probability"] if side == "YES"
+           else path["lower_hit_probability"])
+    rule = {"type": "MODEL_FIRST_PASSAGE", "side": side,
+            "barrier_usd": barrier, "initial_passage_probability": hit}
+    out.update(action="BUY_"+side, setup_type="MODEL_PATH_POLICY",
+               fair_prob=p if side == "YES" else 1-p, fair_prob_side=side,
+               entry_price=candidate["entry_price"], take_profit=None,
+               invalidation_rule=rule, side=side,
+               first_passage_target=barrier,
+               paper_net_edge=candidate["net_modeled_edge"],
+               reason="Positive theoretical paper-policy edge; no legacy setup gate")
     return out
