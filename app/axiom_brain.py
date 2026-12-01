@@ -780,7 +780,8 @@ def decide(market, brti, candles, five, book, flow, now, *,
             or not market["ticker"].startswith("KXBTC15M-")):
         out["reason"] = "Invalid official contract"
         return out
-    fair = brti_settlement_forecast(market, brti, candles, now)
+    forecast_contract = {k: market[k] for k in ("ticker", "target", "close_ts", "seconds_left") if k in market}
+    fair = brti_settlement_forecast(forecast_contract, brti, candles, now)
     if not fair.get("available") or not _probability(fair.get("prob_above")):
         out["reason"] = fair.get("reason", "Authenticated BRTI unavailable")
         return out
@@ -789,7 +790,7 @@ def decide(market, brti, candles, five, book, flow, now, *,
                forecast_available=True, model_method=fair["method"],
                baseline_prob_above=p0)
     try:
-        path = analyze_paths(market, brti, candles or [], flow, now, fair)
+        path = analyze_paths(forecast_contract, brti, candles or [], flow, now, fair)
     except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
         path = {"available": False, "reason": str(exc)}
     out["stochastic_paths"] = path

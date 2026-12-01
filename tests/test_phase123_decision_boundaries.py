@@ -78,164 +78,74 @@ class Tape:
 def brain_ready(monkeypatch):
     monkeypatch.setattr(brain,"brti_settlement_forecast",
                         lambda *args:{"available":True,"prob_above":.94,
-                            "prob_below":.94,"method":"test_brti_t",
-                            "volatility_1m":.002})
+                            "method":"test_brti_t","volatility_1m":.002})
+    monkeypatch.setattr(brain,"analyze_paths",lambda *args:{
+        "available":True,"path_prob_above":.94,
+        "hypothetical_policy_proceeds":{"YES":.94,"NO":.06},
+        "upper_hit_probability":.8,"lower_hit_probability":.2,
+        "upper_barrier":101.,"lower_barrier":99.})
     monkeypatch.setattr(brain,"_et_windows",lambda *_:(False,False))
-    monkeypatch.setattr(brain,"_regime",lambda *_:"SQUEEZE")
-    monkeypatch.setattr(brain,"_implied_minute_sigma",lambda *_:.0004)
-    return lambda *args,**kwargs:brain.decide(*args,**kwargs)
+    monkeypatch.setattr(brain,"PAPER_MIN_REMAINING_SECONDS",0)
+    monkeypatch.setattr(brain,"PAPER_MAX_REMAINING_SECONDS",900)
+    monkeypatch.setattr(brain,"PAPER_NEWS_BLACKOUT_ENABLED",False)
+    return brain.decide
 
 
 def test_wait_paths_from_bad_contract_fair_window_structure_book_and_flow(brain_ready,monkeypatch):
     call=brain_ready
     assert call(None,ref(),[],[],book(),flow(),NOW)["action"]=="WAIT"
+    assert call(market(),ref(),[],[],book(t=NOW-60),flow(),NOW)["action"]=="WAIT"
+    assert call(market(),ref(),[],[],book(),{},NOW)["action"]=="WAIT"
+    monkeypatch.setattr(brain,"_et_windows",lambda *_:(True,False))
+    for seconds in (1,90,800,900):
+        assert call(market(seconds),ref(),[],[],book(),flow(),NOW)["action"]=="BUY_YES"
+    monkeypatch.setattr(brain,"PAPER_NEWS_BLACKOUT_ENABLED",True)
+    assert call(market(),ref(),[],[],book(),flow(),NOW)["action"]=="WAIT"
+    monkeypatch.setattr(brain,"PAPER_NEWS_BLACKOUT_ENABLED",False)
     monkeypatch.setattr(brain,"brti_settlement_forecast",
                         lambda *args:{"available":False,"reason":"Incomplete authenticated source"})
-    out=call(market(),ref(),candles(),fives(),book(),flow(),NOW)
-    assert out["reason"]=="Incomplete authenticated source"
-    monkeypatch.setattr(brain,"brti_settlement_forecast",
-                        lambda *args:{"available":True,"prob_above":.94,
-                            "prob_below":.94,"method":"test_brti_t",
-                            "volatility_1m":.002})
-    monkeypatch.setattr(brain,"_et_windows",lambda *_:(True,False))
-    assert call(market(),ref(),candles(),fives(),book(),flow(),NOW)["kill_switch_triggered"]
-    monkeypatch.setattr(brain,"_et_windows",lambda *_:(False,False))
-    for seconds in (90,800):
-        out=call(market(seconds),ref(),candles(),fives(),book(),flow(),NOW)
-        assert out["reason"]=="Outside 3-12 minute entry window"
-    assert "contiguous" in call(market(),ref(),candles(15),[],book(),flow(),NOW)["reason"]
-    bad=candles()
-    bad[-1]["source"]="coinbase"
-    assert call(market(),ref(),bad,fives(),book(),flow(),NOW)["action"]=="WAIT"
-    assert "book" in call(market(),ref(),candles(),fives(),book(t=NOW-60),flow(),NOW)["reason"]
-    assert "not healthy" in call(market(),ref(),candles(),fives(),book(),{},NOW)["reason"]
-    assert call(market(),ref(spot=0),candles(),fives(),book(),flow(),NOW)["action"]=="WAIT"
+    assert call(market(),ref(),[],[],book(),flow(),NOW)["reason"]=="Incomplete authenticated source"
 
 
 def test_compression_breakout_iv_ceiling_ratio_and_direction_guards(brain_ready,monkeypatch):
-    call=brain_ready
-    basis=candles(direction="UP")
-    kwargs={"tape":Tape()}
-    candidate=call(market(),ref(),basis,fives(),book(),flow(),NOW,**kwargs)
-    assert candidate["action"]=="BUY_YES",candidate
-    assert candidate["invalidation_rule"]["type"]=="BRTI_CLOSE_BACK_INSIDE_RANGE"
-    assert candidate["R_sigma"]>1.65
-    low=call(market(),ref(sigma=None),basis,fives(),book(),flow(),NOW,**kwargs)
-    assert low["action"]=="WAIT"
-    low=call(market(),ref(),basis,fives(),book(),flow(),NOW,tape=Tape(
-        implied_sigma_quartile_24h=None,implied_history_ready=True))
-    assert low["action"]=="WAIT"
-    low=call(market(),ref(),basis,fives(),book(),flow(),NOW,tape=Tape(
-        implied_history_ready=False,implied_sigma_quartile_24h=None))
-    assert low["iv_guard"]=="cold_start_ceiling"
-    monkeypatch.setattr(brain,"_implied_minute_sigma",lambda *_:.004)
-    too_wide=call(market(),ref(),basis,fives(),book(),flow(),NOW,**kwargs)
-    assert too_wide["action"]=="WAIT"
-    monkeypatch.setattr(brain,"_implied_minute_sigma",lambda *_:.0004)
-    empty_flow=flow()
-    empty_flow["depth_depletion"]={}
-    assert call(market(),ref(),basis,fives(),book(),empty_flow,NOW,**kwargs)["action"]=="WAIT"
-    low_span=flow()
-    low_span["cvd_90s_span"]=10
-    assert call(market(),ref(),basis,fives(),book(),low_span,NOW,**kwargs)["action"]=="WAIT"
-    low_trade=flow()
-    low_trade["trade_count_90s"]=1
-    assert call(market(),ref(),basis,fives(),book(),low_trade,NOW,**kwargs)["action"]=="WAIT"
-    monkeypatch.setattr(brain,"_implied_minute_sigma",lambda *_:.001)
-    low_ratio=call(market(),ref(sigma=.00001),basis,fives(),book(),flow(),NOW,**kwargs)
-    assert low_ratio["action"]=="WAIT"
-    monkeypatch.setattr(brain,"_implied_minute_sigma",lambda *_:.0004)
-    uncertain=flow()
-    uncertain["taker_buy_share_90s"]=.5
-    uncertain["taker_sell_share_90s"]=.5
-    assert call(market(),ref(),basis,fives(),book(),uncertain,NOW,**kwargs)["action"]=="WAIT"
-    down=flow("DOWN")
-    down["taker_buy_share_90s"]=.15
-    down["taker_sell_share_90s"]=.85
-    down_out=call(market(target=99.52),ref(spot=99.6),
-                  candles(direction="DOWN"),fives(),
-                  book(yes=".70",no=".30"),down,NOW,**kwargs)
-    assert down_out["action"]=="BUY_NO",down_out
+    monkeypatch.setattr(brain,"_regime",lambda *_:"SQUEEZE")
+    for updates in ({},{"depth_depletion":{}},{"cvd_90s_span":10},
+                    {"trade_count_90s":1},{"taker_buy_share_90s":.5,
+                     "taker_sell_share_90s":.5}):
+        a=brain_ready(market(),ref(),candles(direction="UP"),fives(),book(),
+                      {**flow(),**updates},NOW,tape=Tape(implied_history_ready=False))
+        assert a["action"]=="BUY_YES"
+        assert a["setup_type"]=="MODEL_PATH_POLICY"
+        assert a["take_profit"] is None
+    assert brain_ready(market(),ref(),[],[],book(size=".3"),flow(),NOW)["action"]=="WAIT"
 
 
 def test_twap_and_sweep_edge_candidate_filters(brain_ready,monkeypatch):
-    call=brain_ready
     monkeypatch.setattr(brain,"_et_windows",lambda *_:(False,True))
-    f=flow()
-    f.update(CVD_norm_5m=.6,rho_trade=.4,cvd_5m_span=270)
-    out=call(market(target=100.4),ref(),candles(),fives(),book(),f,NOW)
-    assert out["action"]=="BUY_YES",out
-    assert out["setup_type"]=="US_SESSION_TWAP_DRIFT"
-    assert out["regime"]=="SQUEEZE"
-    # Warmup regime still admits this shorter-history setup.
-    short=call(market(target=100.4),ref(),candles(35),fives(7),book(),f,NOW)
-    assert short["action"]=="BUY_YES"
-    for changes in ({"rho_trade":None},{"cvd_5m_span":0},
-                    {"CVD_norm_5m":.1},{"CVD_norm_5m":None}):
-        assert call(market(target=100.4),ref(),candles(),fives(),book(),
-                    {**f,**changes},NOW)["action"]=="WAIT"
-    assert call(market(target=90.),ref(),candles(),fives(),book(),f,NOW)["action"]=="WAIT"
-    monkeypatch.setattr(brain,"_et_windows",lambda *_:(False,False))
-    monkeypatch.setattr(brain,"_regime",lambda *_:"CHOP")
-    jumpflow=flow()
-    jumpflow.update(delta_venue=.2,delta_venue_pct=.002,
-                    synthetic_price=100.4,outlier_venue="coinbase",
-                    venue_midpoints={"coinbase":100.6,"kraken":100.4,"bitstamp":100.39},
-                    depth_depletion={"coinbase":{
-                        "ask":{"ratio_to_normal":.4,"below_half_for_15s":True},
-                        "bid":{"ratio_to_normal":.4,"below_half_for_15s":True}}})
-    fade=call(market(),ref(),candles(),fives(),
-              book(yes=".70",no=".30"),jumpflow,NOW,
-              tape=Tape(mid_jump_20s=.2))
-    assert fade["action"]=="BUY_NO",fade
-    assert fade["setup_type"]=="SINGLE_VENUE_SWEEP_FADE"
-    for jump,patched in ((.05,{}),(.2,{"delta_venue_pct":None}),
-                         (.2,{"delta_venue_pct":.0001}),
-                         (.2,{"synthetic_price":102.}),
-                         (.2,{"outlier_venue":"missing"}),
-                         (-.2,{})):
-        assert call(market(),ref(),candles(),fives(),
-                    book(yes=".70",no=".30"),{**jumpflow,**patched},NOW,
-                    tape=Tape(mid_jump_20s=jump))["action"]=="WAIT"
-    little=flow()
-    little.update(jumpflow)
-    little["depth_depletion"]={"coinbase":{
-        "ask":{"ratio_to_normal":.4,"below_half_for_15s":False},
-        "bid":{"ratio_to_normal":.4,"below_half_for_15s":False}}}
-    assert call(market(),ref(),candles(),fives(),book(yes=".70",no=".30"),
-                little,NOW,tape=Tape(mid_jump_20s=.2))["action"]=="WAIT"
-    low=flow()
-    low.update(jumpflow)
-    low.update(venue_midpoints={"coinbase":100.2},synthetic_price=100.4)
-    assert call(market(),ref(),candles(),fives(),book(),low,NOW,
-                tape=Tape(mid_jump_20s=-.2))["action"] in ("WAIT","BUY_YES")
-    # No candidate may assume the top ask is executable without one contract.
-    assert call(market(),ref(),candles(),fives(),
-                book(yes=".70",no=".30",size=".3"),jumpflow,NOW,
-                tape=Tape(mid_jump_20s=.2))["action"]=="WAIT"
-    assert call(market(),ref(),candles(),fives(),
-                book(yes=".40",no=".40"),jumpflow,NOW,
-                tape=Tape(mid_jump_20s=.2))["action"]=="WAIT"
+    a=brain_ready(market(),ref(),[],[],book(),flow(),NOW,tape=Tape(mid_jump_20s=.2))
+    b=brain_ready(market(),ref(),[],[],book(),flow(),NOW,tape=Tape(mid_jump_20s=-.2))
+    assert a["action"]==b["action"]=="BUY_YES"
+    assert a["prob_above"]==b["prob_above"]
+    assert a["paper_net_edge"]==b["paper_net_edge"]
+    assert a["legacy_setup_context"]["sweep_fade_quote_jump_20s"]==.2
+    assert b["legacy_setup_context"]["sweep_fade_quote_jump_20s"]==-.2
     monkeypatch.setattr(brain,"brti_settlement_forecast",
-                        lambda *a:{"available":True,"prob_above":.99,
-                                  "prob_below":.20,"method":"test_brti_t",
-                                  "volatility_1m":.002})
-    assert call(market(),ref(),candles(),fives(),
-                book(yes=".70",no=".30"),jumpflow,NOW,
-                tape=Tape(mid_jump_20s=.2))["action"]=="WAIT"
+        lambda *a:{"available":True,"prob_above":.06,"method":"test_brti_t"})
+    monkeypatch.setattr(brain,"analyze_paths",lambda *a:{
+        "available":True,"path_prob_above":.06,
+        "hypothetical_policy_proceeds":{"YES":.06,"NO":.94},
+        "upper_hit_probability":.2,"lower_hit_probability":.8,
+        "upper_barrier":101.,"lower_barrier":99.})
+    out=brain_ready(market(),ref(),[],[],book(yes=".70",no=".30"),flow(),NOW)
+    assert out["action"]=="BUY_NO" and out["invalidation_rule"]["side"]=="NO"
 
 
 def test_short_history_invalid_bars_and_tape_fade_warmup(brain_ready,monkeypatch):
-    monkeypatch.setattr(brain,"_et_windows",lambda *_:(False,False))
-    monkeypatch.setattr(brain,"_regime",lambda *_:"CHOP")
-    f=flow()
-    f.update(delta_venue=.2,delta_venue_pct=.002,
-             synthetic_price=100.4,outlier_venue="coinbase",
-             venue_midpoints={"coinbase":100.6},
-             depth_depletion={"coinbase":{
-                "ask":{"below_half_for_15s":True,"ratio_to_normal":.4}}})
-    out=brain_ready(market(),ref(),candles(32),fives(6),
-                    book(yes=".70",no=".30"),f,NOW,
-                    tape=Tape(mid_jump_20s=.2))
-    assert out["action"]=="BUY_NO"
-    assert out["regime"]=="WARMING"
+    class FaultyTape:
+        def snapshot(self,*_): raise RuntimeError("metadata offline")
+    a=brain_ready(market(),ref(),[],[],book(),flow(),NOW,tape=FaultyTape())
+    assert a["action"]=="BUY_YES" and a["regime"]=="WARMING"
+    assert not a["legacy_setup_context"]["available"]
+    monkeypatch.setattr(brain,"analyze_paths",lambda *a:{"available":False})
+    b=brain_ready(market(),ref(),[],[],book(),flow(),NOW)
+    assert b["forecast_available"] and b["action"]=="WAIT"

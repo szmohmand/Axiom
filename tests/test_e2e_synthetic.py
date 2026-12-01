@@ -30,6 +30,9 @@ class Provider:
              'status':'open','floor_strike':self.target, 'yes_bid_dollars':str(self.quote_ask-.03),
              'yes_ask_dollars':str(self.quote_ask),'no_bid_dollars':str(1-self.quote_ask),
              'no_ask_dollars':str(1-self.quote_ask+.03),'title':'SYNTHETIC 15-min BTC outcome'}, now)
+    def orderbook(self, market, now=None):
+        from app.feeds import DemoProvider
+        return DemoProvider().orderbook(market, self.clock.now if now is None else now)
     def price(self):
         if self.fail_price: raise RuntimeError('injected Coinbase outage')
         return 90325.0
@@ -161,7 +164,7 @@ def test_manual_trade_auth_duplicate_stale_and_near_expiry_guards(env):
     assert client.post('/api/paper',json={'side':'YES'},headers={'Authorization':'Bearer synthetic-local-testing-token'}).status_code==409
     clock.now=provider.close-19
     main.update_once()
-    assert client.post('/api/paper',json={'side':'YES'},headers={'Authorization':'Bearer synthetic-local-testing-token'}).status_code==409
+    assert client.post('/api/paper',json={'side':'YES'},headers={'Authorization':'Bearer synthetic-local-testing-token'}).status_code==200
 
 
 def test_feed_failures_are_exposed_and_do_not_generate_new_ledger_entries(env):

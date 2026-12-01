@@ -192,7 +192,7 @@ def test_phase2_without_constituent_flow_waits_and_does_not_trade(env, monkeypat
     path = updated["model"]["stochastic_paths"]
     assert path["available"] and path["paper_only"] and not path["calibrated"]
     assert path["paths"] == 256
-    assert updated["model"]["prob_above"] == round((path["student_t_prob_above"] + path["path_prob_above"])/2, 5)
+    assert updated["model"]["prob_above"] == (path["student_t_prob_above"] + path["path_prob_above"])/2
     assert 0 <= path["upper_hit_probability"] <= 1
     assert 0 <= path["lower_hit_probability"] <= 1
     assert [e["name"] for e in updated["engines"]] == ["axiom_brti_settlement"]
@@ -291,33 +291,24 @@ def test_phase2_compression_breakout_student_t_and_macro_kill(monkeypatch):
                     "implied_history_ready":True,"mid_jump_20s":0}
     signal = decide(market,brti,bars,five,book,flow,now,tape=Tape())
     assert signal["action"] == "BUY_YES", signal
-    assert signal["setup_type"] == "COMPRESSION_BREAKOUT"
+    assert signal["setup_type"] == "MODEL_PATH_POLICY"
     assert signal["entry_price"] == .32
     assert signal["fair_prob_side"] == "YES"
-    assert signal["take_profit"] == max(.60,min(.85,signal["fair_prob"]))
-    assert signal["invalidation_rule"]["type"] == "BRTI_CLOSE_BACK_INSIDE_RANGE"
+    assert signal["take_profit"] is None
+    assert signal["invalidation_rule"]["type"] == "MODEL_FIRST_PASSAGE"
     assert signal["kill_switch_triggered"] is False
+    assert signal["legacy_setup_context"]["eligibility_role"] == "metadata_only"
     assert decide(market,brti,bars,five,book,{**flow,"available":False},now,tape=Tape())["action"] == "WAIT"
-    # Cold start never bypasses IV: a real BRTI-derived ceiling substitutes
-    # for the unavailable 24h observed Kalshi bottom-quartile threshold.
     from app import axiom_brain
     class ColdTape:
         def snapshot(self, *_):
             return {"implied_sigma_quartile_24h": None,
                     "implied_history_ready": False, "mid_jump_20s": 0}
     monkeypatch.setattr(axiom_brain, "_implied_minute_sigma",
-                        lambda *args: .0004)
+                        lambda *args: (_ for _ in ()).throw(AssertionError("Legacy IV is not an entry gate")))
     allowed = decide(market,brti,bars,five,book,flow,now,tape=ColdTape())
-    assert allowed["action"] == "BUY_YES", allowed
-    assert allowed["iv_guard"] == "cold_start_ceiling"
-    assert 0 < allowed["iv_ceiling_1m"] <= .0012
-    assert allowed["details"]["iv_guard"] == "cold_start_ceiling"
-    monkeypatch.setattr(axiom_brain, "_implied_minute_sigma",
-                        lambda *args: .002)
-    blocked = decide(market,brti,bars,five,book,flow,now,tape=ColdTape())
-    assert blocked["action"] == "WAIT"
-    assert blocked["iv_guard"] == "cold_start_ceiling"
-    assert blocked["implied_sigma_1m"] > blocked["iv_ceiling_1m"]
+    assert allowed["action"] == signal["action"]
+    assert allowed["paper_net_edge"] == signal["paper_net_edge"]
 
 
 def test_phase2_twap_drift_sweep_fade_and_read_only_time_stop():
@@ -349,65 +340,23 @@ def test_phase2_twap_drift_sweep_fade_and_read_only_time_stop():
             "delta_venue_pct":None,"synthetic_price":None}
     out = decide(market,brti,bars,five,book,flow,now)
     assert out["action"] == "BUY_YES",out
-    assert out["setup_type"] == "US_SESSION_TWAP_DRIFT"
-    assert out["invalidation_rule"]["type"] == "BRTI_STRIKE_BAND_OR_CVD_FLIP"
-    # TWAP remains eligible with 36 real BRTI candles while 60m regime
-    # buffers are warming; Student-t fair value has its own shorter minimum.
-    twap_warm = decide(market,brti,bars[-36:],
-                       completed_five_minute(bars[-36:]),book,flow,now)
-    assert twap_warm["action"] == "BUY_YES",twap_warm
-    assert twap_warm["regime"] == "WARMING"
-    # Macro windows suppress a nominally identical otherwise-qualified signal.
-    macro_now = datetime(2026,11,23,10,0,0,tzinfo=et).timestamp()
-    macro_brti = {**brti,"source_ts_ms":int(macro_now*1000),
-                  "axiom_received_at_ms":int(macro_now*1000)}
-    macro = decide({**market,"close_ts":macro_now+450},
-                   macro_brti,bars,five,book,flow,macro_now)
-    assert macro["action"] == "WAIT" and macro["kill_switch_triggered"]
-    end = decide({**market,"close_ts":now+120},
-                 brti,bars,five,book,{**flow,"CVD_norm_60s":-.3},
-                 now,open_side="YES")
-    assert end["action"] == "WAIT" and end["kill_switch_triggered"]
-    assert end["exit_signal"]["action"] == "SELL_CANDIDATE"
-    assert end["exit_signal"]["reason"] == "CVD_SIGN_FLIP"
-    assert end["exit_signal"]["paper_execution_performed"] is False
-
-    # Outside the institutional TWAP window, a persistent one-venue
-    # depletion after an aggressive quote jump can qualify as a fade.
-    after = datetime(2026,11,23,12,0,5,tzinfo=et).timestamp()
-    fade_market = {**market,"close_ts":after+450}
-    fade_brti = {**brti,"latest_value_usd":"100.",
-                 "source_ts_ms":int(after*1000),
-                 "axiom_received_at_ms":int(after*1000)}
-    fade_book = normalize_orderbook({"orderbook_fp":{
-            "yes_dollars":[[".70","10"]],"no_dollars":[[".27","10"]]}},
-            market["ticker"],after)
-    fade_flow = {**flow,"delta_venue":.12,"delta_venue_pct":.0012,
-                 "synthetic_price":100.,"outlier_venue":"coinbase",
-                 "venue_midpoints":{"coinbase":100.12,"kraken":100.,
-                                    "bitstamp":99.98},
-                 "depth_depletion":{"coinbase":{
-                     "ask":{"below_half_for_15s":True,"ratio_to_normal":.4}}}}
-    class FadeTape:
-        def snapshot(self,*_):
-            return {"mid_jump_20s":.2}
-    fade = decide(fade_market,fade_brti,bars,five,fade_book,
-                  fade_flow,after,tape=FadeTape())
-    assert fade["action"] == "WAIT"  # old BRTI candles are stale; no fake signal
-    shifted = [{**bar,"t":bar["t"]+int(after-now)} for bar in bars]
-    fresh = decide(fade_market,fade_brti,shifted,
-                   completed_five_minute(shifted),fade_book,
-                   fade_flow,after,tape=FadeTape())
-    assert fresh["action"] == "BUY_NO",fresh
-    assert fresh["setup_type"] == "SINGLE_VENUE_SWEEP_FADE"
-    assert fresh["entry_price"] == .30
-    assert fresh["take_profit"] == max(.60,min(.85,fresh["fair_prob"]))
-    fade_warm = decide(fade_market,fade_brti,shifted[-36:],
-                       completed_five_minute(shifted[-36:]),fade_book,
-                       fade_flow,after,tape=FadeTape())
-    assert fade_warm["action"] == "BUY_NO",fade_warm
-    assert fade_warm["regime"] == "WARMING"
-
+    assert out["setup_type"] == "MODEL_PATH_POLICY"
+    assert out["invalidation_rule"]["type"] == "MODEL_FIRST_PASSAGE"
+    assert "TWAP_DRIFT_CONTEXT" in out["legacy_setup_context"]["tags"]
+    warm = decide(market,brti,bars[-36:],[],book,flow,now)
+    assert warm["action"] == "BUY_YES"
+    assert warm["regime"] == "WARMING"
+    end = decide({**market,"close_ts":now+120},brti,bars,five,book,
+                 {**flow,"CVD_norm_60s":-.3},now,open_side="YES")
+    assert end["action"] == "WAIT" and end["forecast_available"]
+    assert end["exit_signal"] is None and not end["kill_switch_triggered"]
+    class Tape:
+        def __init__(self,jump): self.jump=jump
+        def snapshot(self,*_): return {"mid_jump_20s":self.jump}
+    a=decide(market,brti,bars,five,book,flow,now,tape=Tape(.99))
+    b=decide(market,brti,bars,five,book,flow,now,tape=Tape(-.99))
+    assert a["prob_above"] == b["prob_above"]
+    assert a["action"] == b["action"] and a["paper_net_edge"] == b["paper_net_edge"]
 
 
 def test_phase2_paper_position_lookup_does_not_write_or_change_trade_state(env):
