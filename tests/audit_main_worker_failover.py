@@ -164,13 +164,32 @@ class AuditedWorkers(unittest.TestCase):
             main.grading_worker()
 
     def test_api_paper_crossed_quote_and_invalid_readiness_are_not_accepted(self):
+        # Live paper entry uses normalized aggregated depth, not the
+        # separate summary quote. Crossed depth must fail normalization.
+        with self.assertRaises(ValueError):
+            orderbook.normalize_orderbook(
+                {"orderbook_fp":{"yes_dollars":[[".80","10"]],
+                                 "no_dollars":[[".80","10"]]}},
+                self.mkt["ticker"],self.now)
+        valid=self.data["orderbook"]
+        for invalid in (
+                orderbook.unavailable(self.mkt["ticker"],"Crossed depth rejected"),
+                {**valid,"received_at":self.now-16},
+                {**valid,"ticker":"KXBTC15M-WRONG"}):
+            self.data["orderbook"]=invalid
+            with self.assertRaises(HTTPException) as e:
+                main.paper(main.PaperRequest(side="YES"),
+                           authorization="Bearer synthetic-local-testing-token")
+            self.assertEqual(e.exception.status_code,409)
+            self.assertEqual(self.ledger.data()["count"]["paper"],0)
+        # A stale or contradictory summary is not an executable price.
+        self.data["orderbook"]=valid
         self.mkt["yes_ask"]=.2
         self.mkt["yes_bid"]=.8
-        with self.assertRaises(HTTPException) as e:
-            main.paper(main.PaperRequest(side="YES"),
-                       authorization="Bearer synthetic-local-testing-token")
-        self.assertEqual(e.exception.status_code,409)
-        self.assertEqual(self.ledger.data()["count"]["paper"],0)
+        entry=main.paper(main.PaperRequest(side="YES"),
+                         authorization="Bearer synthetic-local-testing-token")
+        self.assertEqual(entry["entry"],.56)
+        self.assertEqual(self.ledger.data()["count"]["paper"],1)
 
     def test_explicit_paper_open_position_execution_failure_falls_back_to_wait(self):
         self.ledger.trade(self.mkt,"YES",self.now,source="SYNTHETIC_ONLY")
