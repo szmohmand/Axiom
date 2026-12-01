@@ -5,6 +5,7 @@ on:
       - integrate/axiom-binance-funding-lag-2026-11-20
       - integrate/axiom-intracontract-resale-2026-11-20
       - main
+      - fix/student-t-only-settlement
       - fix/brti-volatility-envelope
       - research/forecast-decoupling
       - feature/axiom-brti-settlement-first-forecast-2026-11-22
