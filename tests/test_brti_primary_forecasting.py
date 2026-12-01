@@ -189,12 +189,9 @@ def test_phase2_without_constituent_flow_waits_and_does_not_trade(env, monkeypat
     assert updated["price_source"] == "CF_BENCHMARKS_BRTI"
     assert updated["model"]["available"]
     assert updated["model"]["method"] == "brti-60s-average-student-t-4.5"
-    path = updated["model"]["stochastic_paths"]
-    assert path["available"] and path["paper_only"] and not path["calibrated"]
-    assert path["paths"] == 256
-    assert updated["model"]["prob_above"] == path["student_t_prob_above"]
-    assert 0 <= path["upper_hit_probability"] <= 1
-    assert 0 <= path["lower_hit_probability"] <= 1
+    p = updated["model"]["prob_above"]
+    assert updated["model"]["fair_value"] == {"YES":p,"NO":1-p}
+    assert "stochastic_paths" not in updated["model"]
     assert [e["name"] for e in updated["engines"]] == ["axiom_brti_settlement"]
     assert updated["opportunity"]["side"] == "WAIT"
     assert updated["trade_decision"]["action"] == "WAIT"
@@ -291,11 +288,11 @@ def test_phase2_compression_breakout_student_t_and_macro_kill(monkeypatch):
                     "implied_history_ready":True,"mid_jump_20s":0}
     signal = decide(market,brti,bars,five,book,flow,now,tape=Tape())
     assert signal["action"] == "BUY_YES", signal
-    assert signal["setup_type"] == "MODEL_PATH_POLICY"
+    assert signal["setup_type"] == "UNIFIED_FAIR_VALUE"
     assert signal["entry_price"] == .32
     assert signal["fair_prob_side"] == "YES"
     assert signal["take_profit"] is None
-    assert signal["invalidation_rule"]["type"] == "MODEL_FIRST_PASSAGE"
+    assert signal["invalidation_rule"] is None
     assert signal["kill_switch_triggered"] is False
     assert signal["legacy_setup_context"]["eligibility_role"] == "metadata_only"
     assert decide(market,brti,bars,five,book,{**flow,"available":False},now,tape=Tape())["action"] == "WAIT"
@@ -340,8 +337,8 @@ def test_phase2_twap_drift_sweep_fade_and_read_only_time_stop():
             "delta_venue_pct":None,"synthetic_price":None}
     out = decide(market,brti,bars,five,book,flow,now)
     assert out["action"] == "BUY_YES",out
-    assert out["setup_type"] == "MODEL_PATH_POLICY"
-    assert out["invalidation_rule"]["type"] == "MODEL_FIRST_PASSAGE"
+    assert out["setup_type"] == "UNIFIED_FAIR_VALUE"
+    assert out["invalidation_rule"] is None
     assert "TWAP_DRIFT_CONTEXT" in out["legacy_setup_context"]["tags"]
     warm = decide(market,brti,bars[-36:],[],book,flow,now)
     assert warm["action"] == "BUY_YES"

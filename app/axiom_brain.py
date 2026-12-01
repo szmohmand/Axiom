@@ -793,8 +793,8 @@ def _lever_inputs(brti, candles, five, flow, now):
         for side in ("bid", "ask"):
             item = venue.get(side) or {}
             if item.get("below_half_for_15s") is True:
-                ratio = _positive(item.get("ratio_to_normal"))
-                if ratio is not None:
+                ratio = item.get("ratio_to_normal")
+                if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) and math.isfinite(ratio) and ratio >= 0:
                     depletion = max(depletion, max(0., 1-min(1.,ratio)))
     structure = 0.0
     if _bars_usable(five, now, 7, 300):

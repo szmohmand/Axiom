@@ -28,17 +28,16 @@ def _book(m,now):
 def _decision(action="WAIT",**changes):
     side="YES" if action=="BUY_YES" else "NO" if action=="BUY_NO" else None
     base={"action":action,"side":side,
-          "setup_type":"MODEL_PATH_POLICY" if side else "NONE",
+          "setup_type":"UNIFIED_FAIR_VALUE" if side else "NONE",
           "fair_prob":.92 if side else None,
           "prob_above":.92,"prob_below":.08,
           "forecast_available":True,"model_method":"test_authenticated_brti_t",
           "reason":"mock authenticated BRTI valuation",
           "entry_price":.35 if side else None,
           "take_profit":None,
-          "paper_continuation_values":{"YES":.6,"NO":.4},
+          "fair_value":{"YES":.92,"NO":.08},"required_edge":{"YES":.01,"NO":.01},
           "forecast_direction":"ABOVE",
-          "invalidation_rule":{"type":"MODEL_FIRST_PASSAGE","side":side,
-                                "barrier_usd":91000.,"initial_passage_probability":.5} if side else None,
+          "invalidation_rule":None,
           "kill_switch_triggered":False,"order_placed":False,"read_only":True,
           "exit_signal":None}
     return {**base,**changes}
@@ -139,7 +138,7 @@ def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkey
     row=main.ledger.open_paper(provider.ticker)
     assert row is not None
     assert row["take_profit"] is None
-    assert row["invalidation_rule"]["type"]=="MODEL_FIRST_PASSAGE"
+    assert row["invalidation_rule"] is None
     assert main.ledger.data()["count"]["paper"]==1
     clock.now+=5
     provider.orderbook=lambda market,now=None: normalize_orderbook(

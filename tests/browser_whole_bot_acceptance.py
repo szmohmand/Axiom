@@ -83,9 +83,8 @@ def run():
                         timeout=15000
                     )
                     assert "No real orders are placed" in page.locator("body").inner_text()
-                    for selector in ("#stochasticPathSection", "#pathStudent", "#pathGaussian", "#pathModel",
-                                     "#pathCombined", "#pathDistribution", "#pathUpper", "#pathLower",
-                                     "#pathRegimes", "#flowSection", "#flowOfi", "#flowRows",
+                    for selector in ("#leverSection", "#fairYes", "#fairNo", "#driftScore",
+                                     "#volMultiplier", "#edgeYes", "#edgeNo", "#flowSection", "#flowOfi", "#flowRows",
                                      "#liveBRTISection", "#brtiValue", "#brtiState", "#bookStatus",
                                      "#bookBidRows tr", "#bookAskRows tr", "#depthSide", "#execAction",
                                      "#forecastSide", "#engineRows tr", "#chart", "#paperYes", "#paperNo"):
@@ -129,8 +128,8 @@ def run():
                     assert "Synthetic" in consensus["method"], consensus
                     assert "synthetic" in consensus["detail"].lower(), consensus
                     assert "DEMO" in consensus["count"], consensus
-                    assert page.locator("#pathStatus").inner_text() == "Path model unavailable"
-                    assert page.locator("#pathModel").inner_text() == "—"
+                    assert page.locator("#leverStatus").inner_text() == "Awaiting authenticated BRTI"
+                    assert page.locator("#fairYes").inner_text() == "—"
                     assert 0<=consensus["agreement"]<=consensus["active"], consensus
                     assert data["action"] in ("WAIT","ENTER"),data
                     assert not script_errors, "Dashboard JavaScript error(s): " + repr(script_errors)

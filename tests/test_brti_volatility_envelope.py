@@ -150,3 +150,29 @@ class TestVolatilityEnvelope(unittest.TestCase):
             self.assertTrue(result["available"])
             self.assertAlmostEqual(result["effective_variance_minutes"],
                                    (remaining - 60) / 60 + 1/3)
+
+    def test_student_t_variance_matching_and_two_minute_drift_cap(self):
+        from app.settlement_probability import _student_t_cdf
+        for remaining in (180,300,900):
+            self.market["close_ts"] = self.now + remaining
+            result = forecast(self.market,self.brti,[],self.now,drift_score=1.,vol_multiplier=1.25)
+            self.assertEqual(result["drift_horizon_min"],2.)
+            self.assertAlmostEqual(result["drift_per_min"],.0001)
+            self.assertAlmostEqual(result["estimated_final_mean_usd"],60050*(1+.0001*2),places=3)
+            self.assertAlmostEqual(result["volatility_1m"],.00125)
+            expected = _student_t_cdf((60050*(1+.0001*2)-60000) /
+                     (60050*.00125*math.sqrt(result["effective_variance_minutes"])) *
+                     math.sqrt(4.5/2.5))
+            self.assertAlmostEqual(result["prob_above"],expected,places=5)
+
+    def test_final_minute_drift_never_rewrites_locked_prefix(self):
+        self.market["close_ts"] = self.now + 30
+        self.brti["settlement_window_stats"] = {
+            "window_end_ts": self.market["close_ts"],"complete_prefix":True,
+            "observed_seconds":30,"expected_seconds":30,"observed_mean_usd":60020}
+        up = forecast(self.market,self.brti,[],self.now,drift_score=1.)
+        down = forecast(self.market,self.brti,[],self.now,drift_score=-1.)
+        expected = (30*60020+60050*(30+.0001*sum(j/60 for j in range(1,31))))/60
+        self.assertAlmostEqual(up["estimated_final_mean_usd"],expected,places=3)
+        self.assertGreater(up["prob_above"],down["prob_above"])
+        self.assertEqual(up["effective_variance_minutes"],down["effective_variance_minutes"])
