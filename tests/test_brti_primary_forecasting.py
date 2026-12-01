@@ -188,11 +188,11 @@ def test_phase2_without_constituent_flow_waits_and_does_not_trade(env, monkeypat
     assert updated["ok"] and updated["status"] == "LIVE"
     assert updated["price_source"] == "CF_BENCHMARKS_BRTI"
     assert updated["model"]["available"]
-    assert updated["model"]["method"] == "student_t_and_scenario_path_blend"
+    assert updated["model"]["method"] == "brti-60s-average-student-t-4.5"
     path = updated["model"]["stochastic_paths"]
     assert path["available"] and path["paper_only"] and not path["calibrated"]
     assert path["paths"] == 256
-    assert updated["model"]["prob_above"] == (path["student_t_prob_above"] + path["path_prob_above"])/2
+    assert updated["model"]["prob_above"] == path["student_t_prob_above"]
     assert 0 <= path["upper_hit_probability"] <= 1
     assert 0 <= path["lower_hit_probability"] <= 1
     assert [e["name"] for e in updated["engines"]] == ["axiom_brti_settlement"]
