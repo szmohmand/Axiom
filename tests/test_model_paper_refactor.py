@@ -123,3 +123,60 @@ def test_ledger_accepts_valid_subcent_and_final_seconds_paper_fills(tmp_path):
         assert ledger.close_paper(TICKER,.3,"MODEL_EDGE_DECAY",NOW+.2) is None
     finally:
         ledger.conn.close()
+
+
+def test_invalid_optional_config_rejected_on_import(monkeypatch):
+    import importlib.util
+    monkeypatch.setenv("PAPER_MIN_REMAINING_SECONDS","901")
+    monkeypatch.setenv("PAPER_MAX_REMAINING_SECONDS","900")
+    spec=importlib.util.spec_from_file_location("app._invalid_config_test",brain.__file__)
+    mod=importlib.util.module_from_spec(spec)
+    with pytest.raises(ValueError,match="Invalid optional paper entry timing"):
+        spec.loader.exec_module(mod)
+
+
+def test_sweep_metadata_and_path_failure_are_independent(monkeypatch):
+    model(monkeypatch)
+    f={"available":True,"outlier_venue":"coinbase"}
+    result=brain.decide(market(),reference(),[],[],book(),f,NOW)
+    assert result["action"]=="BUY_YES"
+    assert "SWEEP_FADE_CONTEXT" in result["legacy_setup_context"]["tags"]
+    def fail(*_):
+        raise OverflowError("invalid simulated path")
+    monkeypatch.setattr(brain,"analyze_paths",fail)
+    result=brain.decide(market(),reference(),[],[],book(),f,NOW)
+    assert result["forecast_available"] and result["action"]=="WAIT"
+    assert not result["stochastic_paths"]["available"]
+    assert "invalid simulated path" in result["stochastic_paths"]["reason"]
+
+
+def test_direct_exit_calculates_independent_model_and_rejects_boolean_price(monkeypatch):
+    from app import paper_exits
+    assert paper_exits._number(True) is None
+    model(monkeypatch,probability=.2,path_probability=.2,yes=.2,no=.8)
+    p={"ticker":TICKER,"side":"YES"}
+    result=evaluate_exit(p,market(),reference(),[],book(),{"available":True},NOW)
+    assert result["exit_reason"]=="MODEL_EDGE_DECAY"
+    assert result["exit_price"]==.48 and not result["order_placed"]
+
+
+def test_invalid_ledger_timing_and_passage_rules_do_not_write(tmp_path):
+    ledger=Ledger(str(tmp_path/"invalid-paper.sqlite"))
+    try:
+        m={**market(),"yes_ask":.5}
+        for stamp in (True,float("nan"),"not-a-timestamp"):
+            with pytest.raises(ValueError,match="Invalid paper"):
+                ledger.trade(m,"YES",stamp)
+        for bad in ({**m,"close_ts":"bad"},{"ticker":TICKER,"yes_ask":.5}):
+            with pytest.raises(ValueError,match="Invalid paper contract timing"):
+                ledger.trade(bad,"YES",NOW)
+        rule={"type":"MODEL_FIRST_PASSAGE","side":"YES","barrier_usd":101.,
+              "initial_passage_probability":.5}
+        for changes in ({"side":"NO"},{"barrier_usd":0},{"barrier_usd":True},
+                        {"initial_passage_probability":1.1},
+                        {"initial_passage_probability":float("nan")}):
+            with pytest.raises(ValueError,match="Invalid modeled first-passage rule"):
+                ledger.trade(m,"YES",NOW,invalidation_rule={**rule,**changes})
+        assert ledger.data()["count"]["paper"]==0
+    finally:
+        ledger.conn.close()

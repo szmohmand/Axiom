@@ -61,3 +61,14 @@ def test_observed_drift_is_not_clipped_to_half_sigma():
     assert result["observed_log_drift_per_min"] == pytest.approx(.002)
     assert result["scenario_log_drift_per_min"] == pytest.approx(.002)
     assert result["scenario_log_drift_per_min"] > baseline["volatility_1m"] * .5
+
+
+def test_nonfinite_simulated_price_is_rejected():
+    import sys
+    market,brti,baseline=inputs()
+    spot=sys.float_info.max
+    market["target"]=spot
+    brti["latest_value_usd"]=spot
+    baseline["estimated_final_mean_usd"]=spot
+    with pytest.raises(ValueError,match="Nonfinite simulated BRTI"):
+        analyze(market,brti,[],{},1000,baseline)
