@@ -121,3 +121,32 @@ class TestVolatilityEnvelope(unittest.TestCase):
         self.assertLess(after, 0.00002)
         self.assertGreater(self.result(during)["volatility_1m"], 0.001)
         self.assertEqual(self.result(after)["volatility_1m"], 0.001)
+
+    def test_final_minute_variance_matches_direct_covariance_for_every_prefix(self):
+        # Independent Brownian increments: Cov(W_i,W_j)=min(i,j)/60
+        # for minute-normalized shocks. The settlement mean divides by 60.
+        for n in range(60):
+            with self.subTest(observed=n):
+                remaining = 59.5 if n == 0 else 60 - n
+                self.market["close_ts"] = self.now + remaining
+                self.brti["settlement_window_stats"] = {
+                    "window_end_ts": self.market["close_ts"],
+                    "complete_prefix": True, "observed_seconds": n,
+                    "expected_seconds": n, "observed_mean_usd": 60020 if n else None,
+                }
+                result = self.result()
+                self.assertTrue(result["available"])
+                k = 60 - n
+                direct = sum(min(i, j) for i in range(1, k+1)
+                             for j in range(1, k+1)) / 60**3
+                self.assertAlmostEqual(result["effective_variance_minutes"], direct, places=14)
+                self.assertAlmostEqual(result["estimated_final_mean_usd"],
+                                       (n * 60020 + k * 60050) / 60, places=3)
+
+    def test_before_final_minute_integrated_variance(self):
+        for remaining in (60, 120, 300, 900):
+            self.market["close_ts"] = self.now + remaining
+            result = self.result()
+            self.assertTrue(result["available"])
+            self.assertAlmostEqual(result["effective_variance_minutes"],
+                                   (remaining - 60) / 60 + 1/3)
