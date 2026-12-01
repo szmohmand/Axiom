@@ -737,14 +737,16 @@ def _legacy_context(market, candles, five, flow, now, tape):
     regime = _regime(candles, five) if structure else "WARMING"
     tags = []
     if twap:
-        tags.append("TWAP_WINDOW_CONTEXT")
+        tags.append("TWAP_DRIFT_CONTEXT")
     if regime == "SQUEEZE":
         tags.append("COMPRESSION_CONTEXT")
     if flow.get("outlier_venue") is not None:
-        tags.append("VENUE_DISPERSION_CONTEXT")
+        tags.append("SWEEP_FADE_CONTEXT")
     breakout = {}
     if structure:
         breakout = {d: _brti_breakout(candles, d) for d in ("UP", "DOWN")}
+        if regime == "SQUEEZE" and any(v is not None for v in breakout.values()):
+            tags.append("COMPRESSION_BREAKOUT_CONTEXT")
     return {"available": True, "tags": tags, "regime": regime,
             "compression_breakout": breakout,
             "twap_window": twap, "macro_window": macro,
@@ -812,7 +814,8 @@ def decide(market, brti, candles, five, book, flow, now, *,
     # The modeled liquidation proceeds are expectations, not probabilities
     # or observed future bids. A separate hold component anchors the value.
     proceeds = path.get("hypothetical_policy_proceeds")
-    if (not path.get("available") or not isinstance(proceeds, dict)
+    if (not path.get("available") or not _probability(path.get("path_prob_above"))
+            or not isinstance(proceeds, dict)
             or not all(_probability(proceeds.get(s)) for s in ("YES", "NO"))
             or not _probability(path.get("upper_hit_probability"))
             or not _probability(path.get("lower_hit_probability"))

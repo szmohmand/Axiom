@@ -51,6 +51,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     <div class="card-head"><div class="card-title">Stochastic price paths</div><span class="submark" id="pathStatus">Awaiting authenticated BRTI</span></div>
     <div class="pair"><div class="info-cell"><div class="label">Student-t baseline ABOVE</div><b id="pathStudent">—</b></div><div class="info-cell"><div class="label">Gaussian comparator ABOVE</div><b id="pathGaussian">—</b></div></div>
     <div class="pair"><div class="info-cell"><div class="label">Scenario paths ABOVE</div><b id="pathModel">—</b></div><div class="info-cell"><div class="label">Combined ABOVE</div><b id="pathCombined">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Theoretical YES policy value</div><b id="pathPolicyYes">—</b></div><div class="info-cell"><div class="label">Theoretical NO policy value</div><b id="pathPolicyNo">—</b></div></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>Modeled distribution</th><th>5th pct.</th><th>Median</th><th>95th pct.</th></tr></thead><tbody id="pathDistribution"><tr><td colspan="4">Awaiting model</td></tr></tbody></table></div>
     <div class="pair"><div class="info-cell"><div class="label">Upper barrier / reach probability</div><b id="pathUpper">—</b></div><div class="info-cell"><div class="label">Lower barrier / reach probability</div><b id="pathLower">—</b></div></div>
     <div class="pair"><div class="info-cell"><div class="label">Median upper passage time if reached</div><b id="pathUpperTime">—</b></div><div class="info-cell"><div class="label">Median lower passage time if reached</div><b id="pathLowerTime">—</b></div></div>
@@ -159,7 +160,7 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
    set('agreementExplain','The synthetic demo uses the legacy demo ensemble. Authenticated live BRTI path forecasts are not available in demo mode.');
  }
  set('pathStatus',ready?String(path.paths)+' simulated paths · PAPER ONLY':'Path model unavailable');
- set('pathStudent',pct(path.student_t_prob_above??f.baseline_prob_above));set('pathGaussian',pct(ready?path.gaussian_prob_above:null));set('pathModel',pct(ready?path.path_prob_above:null));set('pathCombined',pct(f.available?f.prob_above:null));
+ set('pathStudent',pct(path.student_t_prob_above??f.baseline_prob_above));set('pathGaussian',pct(ready?path.gaussian_prob_above:null));set('pathModel',pct(ready?path.path_prob_above:null));set('pathCombined',pct(f.available?f.prob_above:null));set('pathPolicyYes',cents(f.paper_continuation_values?.YES));set('pathPolicyNo',cents(f.paper_continuation_values?.NO));
  const pathRows=[['Final 60-second average','settlement_average'],['Terminal BRTI','terminal_price'],['Maximum BRTI','maximum_price'],['Minimum BRTI','minimum_price']];
  $('pathDistribution').innerHTML=ready?pathRows.map(([label,key])=>{const v=path[key]||{};return '<tr><td>'+safe(label)+'</td><td>'+money(v.p05)+'</td><td>'+money(v.p50)+'</td><td>'+money(v.p95)+'</td></tr>'}).join(''):'<tr><td colspan="4">No path estimates available</td></tr>';
  set('pathUpper',ready?money(path.upper_barrier)+' · '+pct(path.upper_hit_probability):'—');set('pathLower',ready?money(path.lower_barrier)+' · '+pct(path.lower_hit_probability):'—');
@@ -167,7 +168,7 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  set('pathUpperTime',secondsText(ready?path.upper_hit_time_seconds_conditional:null));set('pathLowerTime',secondsText(ready?path.lower_hit_time_seconds_conditional:null));
  const labels={driftless:'Driftless',trend:'Directional drift',mean_reversion:'Mean reversion',jump_volatility:'Jumps / variable volatility'};
  $('pathRegimes').innerHTML=ready?Object.entries(path.regime_probabilities||{}).map(([key,v])=>'<tr><td>'+safe(labels[key]||key)+'</td><td>'+pct(v)+'</td></tr>').join(''):'<tr><td colspan="2">No scenario estimates</td></tr>';
- set('pathNote',ready?'Hypothetical uncalibrated scenario weights. Barriers are one minute of modeled volatility away from BRTI. Passage times are conditional on reaching the barrier. No contract resale price is predicted.':(path.reason||'Awaiting authenticated BRTI and volatility.'));
+ set('pathNote',ready?'Uncalibrated scenario weights. The policy values combine terminal settlement and hypothetical model-mark liquidation on favorable barrier hits, less estimated fees. These are not actual future bids or proven returns.':(path.reason||'Awaiting authenticated BRTI and volatility.'));
  const flow=s.market_microstructure||{};
  set('flowStatus',flow.available?(flow.venues||[]).join(' · '):'Flow warming / unavailable');set('flowOfi',pct(flow.ofi_30));set('flowCvd',pct(flow.CVD_norm_90s));set('flowObi',pct(flow.OBI_spot));set('flowAgreement',flow.confirmed_direction||'Unresolved');
  $('flowRows').innerHTML=Object.entries(flow.D_spot_by_venue||{}).map(([venue,v])=>'<tr><td>'+safe(venue)+'</td><td>'+fmt(v.bid_10bps_btc)+'</td><td>'+fmt(v.ask_10bps_btc)+'</td></tr>').join('')||'<tr><td colspan="3">No fresh depth</td></tr>';
@@ -176,7 +177,7 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  set('spot',money(s.spot));set('strike',money(m?.target));set('strikeSub',m?.target?'Published by Kalshi':'Not published / unavailable');set('marketProb',cents(m?.market_mid));set('modelProb',pct(f?.prob_above));
  set('distance',Number.isFinite(s.spot)&&Number.isFinite(m?.target)?(s.spot-m.target>=0?'+':'')+money(s.spot-m.target):'—');set('vol',f.sigma_1m!=null?pct(f.sigma_1m):'—');set('candles',s.candles?.length||0);
  const above=f.available?f.prob_above:null;const forecastDirection=f.available?(f.forecast_direction||(above>.5?'ABOVE':above<.5?'BELOW':'NEUTRAL')):'UNAVAILABLE';set('forecastSide',forecastDirection,'direction '+directionClass(forecastDirection));set('above',pct(above));set('below',pct(f.available?f.prob_below:null));$('probBar').style.width=f.available?(100*above).toFixed(1)+'%':'50%';set('forecastReason',f.forecast_reason||(f.available?'Settlement forecast; independent of paper eligibility.':'Insufficient data'));
- set('yesAsk',cents(m?.yes_ask));set('noAsk',cents(m?.no_ask));set('opSide',o.side||'WAIT','signal '+directionClass(o.side));set('edge',pct(o.edge));set('autoPaper',s.paper_auto_enabled?'ON':'OFF');set('opReason',o.reason||'No available research opportunity');
+ set('yesAsk',cents(m?.yes_ask));set('noAsk',cents(m?.no_ask));set('opSide',o.side||'WAIT','signal '+directionClass(o.side));set('edge',cents(o.edge));set('autoPaper',s.paper_auto_enabled?'ON':'OFF');set('opReason',o.reason||'No available research opportunity');
  const br=s.live_briti||{};
   set('brtiValue',br.status==='STREAMING' && br.latest_value_usd!=null?money(Number(br.latest_value_usd)):'—');
   set('brtiState',br.status||'UNAVAILABLE');
@@ -192,7 +193,7 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  const row=(x)=>`<tr><td>${cents(x.price)}</td><td>${fmt(x.size,2)}</td></tr>`;
  $('bookBidRows').innerHTML=book.available?(book.bids?.YES||[]).map(row).join('')||'<tr><td colspan="2">No YES bids</td></tr>':'<tr><td colspan="2">No reliable full depth</td></tr>';
  $('bookAskRows').innerHTML=book.available?(book.asks?.YES||[]).map(row).join('')||'<tr><td colspan="2">No YES asks</td></tr>':'<tr><td colspan="2">No reliable full depth</td></tr>';
- set('depthSide',dp.side||'WAIT','signal '+directionClass(dp.side));set('depthCost',cents(sel.entry_price));set('depthEdge',pct(o.edge));
+ set('depthSide',dp.side||'WAIT','signal '+directionClass(dp.side));set('depthCost',cents(sel.entry_price));set('depthEdge',cents(o.edge));
  set('depthReason',dp.reason||'Waiting for fresh independently assessed depth');set('execAction',ex.action||'WAIT','signal '+directionClass(ex.side));set('execReason',ex.reason||'No qualified order-book execution guidance');
  const pex=s.paper_exit||{};set('paperExecAction',s.paper_exit?'PAPER EXIT':'—');set('paperExecReason',pex.exit_reason||'No paper exit on this snapshot');
  let call=(s.calls||[]).find(x=>x.ticker===m?.ticker);set('firstCall',call?`${call.side} ${pct(call.probability)}`:'WATCHING','direction '+directionClass(call?.side));set('holdTime',call?'LOCKED':s.watch?`${s.watch.held_seconds}s / 10s`:'—');

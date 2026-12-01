@@ -148,9 +148,14 @@ class Ledger:
               take_profit=None, invalidation_rule=None):
         side=side.upper()
         if side not in ('YES','NO'): raise ValueError('Side must be YES or NO')
-        seconds = (market['close_ts']-now if market.get('close_ts') is not None
-                   else market['seconds_left'])
-        if not math.isfinite(seconds) or seconds <= 0:
+        try:
+            if isinstance(now,bool) or not math.isfinite(now):
+                raise ValueError('Invalid paper entry timestamp')
+            seconds = (market['close_ts']-now if market.get('close_ts') is not None
+                       else market['seconds_left'])
+        except (KeyError, TypeError, OverflowError):
+            raise ValueError('Invalid paper contract timing') from None
+        if isinstance(seconds,bool) or not math.isfinite(seconds) or seconds <= 0:
             raise ValueError('Paper contract is closed')
         entry=market.get('yes_ask' if side=='YES' else 'no_ask')
         if (isinstance(entry,bool) or not isinstance(entry,(int,float)) or

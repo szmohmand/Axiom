@@ -250,6 +250,10 @@ def _brti_only_update_once(now):
     if market and spot is not None and not errors:
         try:
             market_tape.observe(market, book, spot, signal_now)
+        except Exception:
+            # Legacy quote-context telemetry is not a forecast or eligibility gate.
+            pass
+        try:
             decision = axiom_decide(
                 market, reference, candles, five, book, flow, signal_now,
                 tape=market_tape, open_side=position["side"] if position else None)
@@ -279,7 +283,10 @@ def _brti_only_update_once(now):
     # An incomplete genuine BRTI buffer is warmup, not a failing HTTP worker.
     warming = bool(market and spot is not None and not errors and
                    reference.get("status") == "STREAMING" and not available)
-    tape_status = market_tape.snapshot(market, signal_now) if market else {}
+    try:
+        tape_status = market_tape.snapshot(market, signal_now) if market else {}
+    except Exception:
+        tape_status = {}
     flow_ready = flow.get("available") is True
     rolling_ready = flow_ready and decision.get("paper_continuation_values") is not None
     warmup = {

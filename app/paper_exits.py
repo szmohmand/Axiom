@@ -35,6 +35,16 @@ def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=
         return None
     if not isinstance(flow, dict) or flow.get("available") is not True:
         return None
+    if (not isinstance(brti, dict) or brti.get("status") != "STREAMING"
+            or brti.get("authenticated_stream_verified") is not True):
+        return None
+    spot = _number(brti.get("latest_value_usd"))
+    event = _number(brti.get("source_ts_ms"))
+    receipt = _number(brti.get("axiom_received_at_ms"))
+    if (spot is None or spot <= 0 or event is None or receipt is None
+            or not -2 <= now-event/1000 <= 5
+            or not -2 <= now-receipt/1000 <= 5):
+        return None
     if decision is None:
         from .axiom_brain import decide
         decision = decide(market, brti, candles, [], book, flow, now,
@@ -55,8 +65,7 @@ def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=
     target = (_number(rule.get("barrier_usd")) if isinstance(rule, dict)
               and rule.get("type") == "MODEL_FIRST_PASSAGE"
               and rule.get("side") == side else None)
-    spot = _number(brti.get("latest_value_usd")) if isinstance(brti, dict) else None
-    reached = (target is not None and target > 0 and spot is not None
+    reached = (target is not None and target > 0
                and ((side == "YES" and spot >= target)
                     or (side == "NO" and spot <= target)))
     if reached and net > 0:
