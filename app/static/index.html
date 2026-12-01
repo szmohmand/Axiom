@@ -31,7 +31,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     <div class="card"><div class="metric-name" id="spotMetricSource">BTC Index · CF Benchmarks BRTI</div><div id="spot" class="metric-val">—</div><div class="metric-sub" id="spotLabel">Official BRTI index, not exchange spot</div></div>
     <div class="card"><div class="metric-name">Kalshi Official Target</div><div id="strike" class="metric-val">—</div><div id="strikeSub" class="metric-sub">Waiting for contract</div></div>
     <div class="card"><div class="metric-name">Kalshi YES · Quote midpoint</div><div id="marketProb" class="metric-val">—</div><div class="metric-sub">Price from traders' bid/ask orders · not a Kalshi prediction</div></div>
-    <div class="card"><div class="metric-name">Combined settlement ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
+    <div class="card"><div class="metric-name">Student-t settlement ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
   </section>
   <section class="section" style="margin-bottom:20px">
     <div class="section-header"><h2>BRTI forecast intelligence</h2><span class="submark" id="consensusInfo">Experimental ensemble · not validated</span></div>
@@ -50,7 +50,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
   <section class="section card" id="stochasticPathSection">
     <div class="card-head"><div class="card-title">Stochastic price paths</div><span class="submark" id="pathStatus">Awaiting authenticated BRTI</span></div>
     <div class="pair"><div class="info-cell"><div class="label">Student-t baseline ABOVE</div><b id="pathStudent">—</b></div><div class="info-cell"><div class="label">Gaussian comparator ABOVE</div><b id="pathGaussian">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Scenario paths ABOVE</div><b id="pathModel">—</b></div><div class="info-cell"><div class="label">Combined ABOVE</div><b id="pathCombined">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Scenario paths ABOVE</div><b id="pathModel">—</b></div><div class="info-cell"><div class="label">Primary Student-t ABOVE</div><b id="pathCombined">—</b></div></div>
     <div class="pair"><div class="info-cell"><div class="label">Theoretical YES policy value</div><b id="pathPolicyYes">—</b></div><div class="info-cell"><div class="label">Theoretical NO policy value</div><b id="pathPolicyNo">—</b></div></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>Modeled distribution</th><th>5th pct.</th><th>Median</th><th>95th pct.</th></tr></thead><tbody id="pathDistribution"><tr><td colspan="4">Awaiting model</td></tr></tbody></table></div>
     <div class="pair"><div class="info-cell"><div class="label">Upper barrier / reach probability</div><b id="pathUpper">—</b></div><div class="info-cell"><div class="label">Lower barrier / reach probability</div><b id="pathLower">—</b></div></div>
@@ -151,9 +151,9 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  $('engineRows').innerHTML=engines.map(e=>{const quote=e.role==='participant_order_book_price_benchmark'||e.name==='kalshi_market';return `<tr><td title="${safe(e.reason)}">${quote?'Kalshi participant quote midpoint (benchmark)':safe(e.name)}</td><td>${quote?cents(e.prob_above):pct(e.prob_above)}</td><td class="${directionClass(quote?'':e.side)}">${quote?'QUOTE ONLY':safe(e.available?e.side:'NO DATA')}</td></tr>`}).join('') || '<tr><td colspan="3" class="empty">No forecasts available</td></tr>';
  $('engineScoreRows').innerHTML=scores.slice(0,32).map(e=>`<tr><td>${safe(e.engine==='kalshi_market'?'Kalshi order-book quote':e.engine)} · ${safe(e.checkpoint)}</td><td>${e.n}</td><td>${fmt(e.brier,4)}</td><td class="${e.brier_improvement>0?'green':e.brier_improvement<0?'red':''}">${e.brier_improvement==null?'—':(e.brier_improvement>0?'+':'')+fmt(e.brier_improvement,4)}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">No officially graded model checkpoints yet</td></tr>';
  const path=f.stochastic_paths||s.trade_decision?.stochastic_paths||{}, ready=path.available===true;
- set('consensusInfo',f.available?(ready?'Student-t + scenario paths · UNCALIBRATED':'Student-t baseline · UNCALIBRATED'):'WAIT · missing inputs');
- set('agreementExplain',ready?'Primary estimate blends Student-t and scenario paths 50/50. Gaussian is a comparator only. Models share inputs; they are not independent votes.':'Authenticated BRTI Student-t baseline. Path estimates are not available.');
- set('modelMethod',f.available?(ready?'50/50 Student-t + stochastic paths':'Student-t settlement baseline'):'Awaiting authenticated BRTI');
+ set('consensusInfo',f.available?('Student-t · UNCALIBRATED'):'WAIT · missing inputs');
+ set('agreementExplain',ready?'Student-t supplies 100% of the settlement forecast. Scenario paths and Gaussian estimates are non-voting diagnostics; path proceeds remain separate paper-policy inputs.':'Authenticated BRTI Student-t baseline. Path estimates are not available.');
+ set('modelMethod',f.available?('Student-t settlement (100%)'):'Awaiting authenticated BRTI');
  if(s.mode==='DEMO'){
    set('modelMethod','Synthetic demo consensus');
    set('consensusInfo','DEMO · synthetic forecast');
