@@ -128,7 +128,7 @@ def _brti_sigmas(candles, measured_long):
             (measured_long if measured_long is not None else
              long if math.isfinite(long) and long > 0 else None))
 
-def forecast(market, brti, candles, now):
+def forecast(market, brti, candles, now, *, drift_score=0.0, vol_multiplier=1.0):
     if not isinstance(market, dict) or not isinstance(brti, dict):
         return unavailable("Missing official contract or authenticated BRTI")
     target = numeric(market.get("target"))
@@ -176,12 +176,25 @@ def forecast(market, brti, candles, now):
             sigma = fast_floor
             sigma_source = "authenticated_BRTI_fast5s_max_envelope"
 
+    sigma_eff = sigma
+    sigma = sigma_eff * vol_multiplier
+    mu = 0.10 * sigma_eff * drift_score
+    drift_horizon = min(remaining / 60, 2.0)
     partial_count = 0
     estimated_average = reference
     if remaining >= 60:
         # E[future 60s mean] equals today's benchmark under zero drift.
         # Integrated Brownian variance of the final-minute average adds
         # 1/3 minute, rather than an instantaneous endpoint's full minute.
+        # Integrate capped linear log-return drift over the final average,
+        # rather than applying terminal drift to the entire settlement window.
+        start = (remaining - 60) / 60
+        end = remaining / 60
+        def integrated_time(t):
+            h = min(t, drift_horizon)
+            return h*h/2 + drift_horizon*(t-h)
+        mean_drift_time = integrated_time(end) - integrated_time(start)
+        estimated_average = reference * (1 + mu * mean_drift_time)
         effective_variance_minutes = (remaining - 40) / 60
         method = "unrealized_final_minute_integrated_brownian_variance"
     else:
@@ -203,7 +216,8 @@ def forecast(market, brti, candles, now):
         unknown = 60 - partial_count
         estimated_average = (
             (partial_count * (prefix_mean if partial_count else 0) +
-             unknown * reference) / 60
+             reference * (unknown + mu * sum(min(j/60, drift_horizon)
+                                               for j in range(1, unknown+1)))) / 60
         )
         # Discrete first-tick-per-second approximation; each future second's
         # Brownian shock influences a decreasing number of remaining readings.
@@ -214,8 +228,8 @@ def forecast(market, brti, candles, now):
     if not (effective_variance_minutes > 0 and math.isfinite(estimated_average)
             and estimated_average > 0):
         return unavailable("Invalid conditional variance or benchmark average")
-    z = math.log(estimated_average / target) / (
-        sigma * math.sqrt(effective_variance_minutes))
+    z = (estimated_average - target) / (
+        reference * sigma * math.sqrt(effective_variance_minutes))
     # Student-t scale is variance-matched to realized BRTI sigma.
     z *= math.sqrt(NU/(NU-2))
     p = max(0.0, min(1.0, _student_t_cdf(z)))
@@ -228,17 +242,22 @@ def forecast(market, brti, candles, now):
         int(event_ms), int(fast_floor is not None),
         int(fast_floor is not None and fast_floor > baseline_sigma),
         sigma_source, baseline_sigma, fast_sigma, fast_1m,
-        sigma, remaining, p,
+        sigma_eff, remaining, p,
     )
     return {
         "available": True, "prob_above": round(p, 5),
-        "prob_below": round(1 - p, 5),
+        "prob_below": 1 - round(p, 5),
         "method": "brti-60s-average-student-t-4.5",
         "conditional_method": method, "calibrated": False,
         "forecast_type": "official_benchmark_settlement_average",
         "source": "authenticated_live_CF_BRTI_only",
         "volatility_source": sigma_source,
         "volatility_1m": sigma,
+        "sigma_eff": sigma_eff,
+        "drift_score": drift_score,
+        "drift_per_min": mu,
+        "drift_horizon_min": drift_horizon,
+        "vol_multiplier": vol_multiplier,
         "volatility_baseline_1m": baseline_sigma,
         "volatility_short_1m": round(short, 9) if short is not None else None,
         "volatility_long_1m": round(long, 9) if long is not None else None,

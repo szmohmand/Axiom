@@ -18,12 +18,7 @@ def _number(value):
 
 
 def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=None):
-    """Actual observed paper bid or no resale; expiry uses official settlement.
-
-    The initial favorable barrier is a predeclared paper exit policy. Between
-    barriers, compare immediate net observed bid to updated theoretical
-    continuation value. No legacy target, clock stop or fixed quote band.
-    """
+    """Exit only when observed net bid exceeds the same settlement fair value."""
     if (not isinstance(position, dict) or not isinstance(market, dict)
             or position.get("ticker") != market.get("ticker")
             or position.get("side") not in ("YES", "NO")):
@@ -47,13 +42,13 @@ def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=
         return None
     if decision is None:
         from .axiom_brain import decide
-        decision = decide(market, brti, candles, [], book, flow, now,
+        decision = decide(market, brti, candles, brti.get("btc_5m_candles") or [], book, flow, now,
                           open_side=position["side"])
     if not decision.get("forecast_available"):
         return None
-    values = decision.get("paper_continuation_values")
     side = position["side"]
-    value = _number(values.get(side)) if isinstance(values, dict) else None
+    p = _number(decision.get("prob_above"))
+    value = (p if side == "YES" else 1-p) if p is not None and 0 <= p <= 1 else None
     if value is None or not 0 <= value <= 1:
         return None
     fill = sweep(book, side, "SELL", 1.)
@@ -61,22 +56,9 @@ def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=
     if not fill.get("complete") or bid is None or not 0 < bid < 1:
         return None
     net = bid-Ledger.paper_fee(bid)
-    rule = position.get("invalidation_rule")
-    target = (_number(rule.get("barrier_usd")) if isinstance(rule, dict)
-              and rule.get("type") == "MODEL_FIRST_PASSAGE"
-              and rule.get("side") == side else None)
-    reached = (target is not None and target > 0
-               and ((side == "YES" and spot >= target)
-                    or (side == "NO" and spot <= target)))
-    if reached and net > 0:
-        reason = "FIRST_PASSAGE_TARGET"
-    elif net > value:
-        reason = "MODEL_EDGE_DECAY"
-    else:
+    if net <= value:
         return None
-    return {"exit_price": bid, "exit_reason": reason,
+    return {"exit_price": bid, "exit_reason": "MODEL_EDGE_DECAY",
             "quote_received_at": book.get("received_at"),
-            "net_observed_proceeds": net,
-            "modeled_continuation_value": value,
-            "observed_barrier_reached": reached,
+            "net_observed_proceeds": net, "fair_value": value,
             "order_placed": False, "read_only": True}
