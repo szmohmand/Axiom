@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import csv
 import logging
+import json
 import io
 import math
 import os
@@ -260,10 +261,11 @@ def _brti_only_update_once(now):
                 tape=market_tape, open_side=position["side"] if position else None)
         except (KeyError, TypeError, ValueError, OverflowError, ArithmeticError) as exc:
             errors["forecast"] = _error_message(exc)
-    logging.getLogger("uvicorn.error").info(
-        "AXIOM_LEVERS ticker=%s asof=%.3f levers=%s required_edge=%s P_final=%s",
-        market.get("ticker") if market else None, signal_now,
-        decision.get("levers"), decision.get("required_edge"), decision.get("prob_above"))
+    logging.getLogger("uvicorn.error").info("AXIOM_LEVERS %s", json.dumps({
+        "ticker": market.get("ticker") if market else None, "asof": signal_now,
+        "levers": decision.get("levers"), "required_edge": decision.get("required_edge"),
+        "P_final": decision.get("prob_above"), "reason": decision.get("reason"),
+    }, sort_keys=True))
     if position and not errors:
         try:
             suggestion = evaluate_exit(position, market, reference, candles,

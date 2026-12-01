@@ -140,3 +140,50 @@ def test_short_history_invalid_bars_and_tape_fade_warmup(brain_ready,monkeypatch
     assert not a["legacy_setup_context"]["available"]
     b=brain_ready(market(),ref(),[],[],book(),{},NOW)
     assert b["forecast_available"] and b["action"]=="WAIT"
+
+
+def test_three_lever_inputs_are_bounded_and_use_existing_features():
+    for invalid in (None, True, "1", float("nan"), float("inf")):
+        assert brain._unit(invalid)==0
+    assert brain._unit(3)==1 and brain._unit(-3)==-1
+    flat=candles()
+    for c in flat:
+        c.update(open=100.,close=100.,high=100.02,low=99.98)
+    base=brain._lever_inputs(ref(100),flat,[],{},NOW)
+    assert base["momentum"]==0 and base["drift_score"]==0
+    assert base["vol_multiplier"]==1
+    depth={"available":True,"OBI_spot":.6,"CVD_norm_60s":.3,
+           "depth_depletion":{"coinbase":{"bid":{"below_half_for_15s":True,
+                                     "ratio_to_normal":.4}}}}
+    depleted=brain._lever_inputs(ref(100),flat,[],depth,NOW)
+    assert depleted["drift_score"]==pytest.approx(.3)
+    assert depleted["vol_multiplier"]==pytest.approx(1.15)
+    for ratio in (None,True,".1",float("nan"),-1):
+        depth["depth_depletion"]["coinbase"]["bid"]["ratio_to_normal"]=ratio
+        assert brain._lever_inputs(ref(100),flat,[],depth,NOW)["vol_multiplier"]==1
+    depth["depth_depletion"]["coinbase"]["bid"]["ratio_to_normal"]=0
+    assert brain._lever_inputs(ref(100),flat,[],depth,NOW)["vol_multiplier"]==1.25
+    assert brain._lever_inputs(ref(),candles(direction="UP"),[],depth,NOW)["breakout"]
+    assert brain._lever_inputs(ref(99.6),candles(direction="DOWN"),[],depth,NOW)["breakout"]
+    assert not brain._lever_inputs(ref(100),candles(direction="UP"),[],depth,NOW)["breakout"]
+    assert not brain._lever_inputs({},candles(direction="DOWN"),[],depth,NOW)["breakout"]
+    assert brain._lever_inputs(None,[],[],None,NOW)["drift_score"]==0
+
+
+def test_structure_and_nearby_barriers_change_only_entry_edge():
+    inputs={"support":99.95,"resistance":100.05,"structure":0.}
+    required=brain._required_edges(inputs,100.,.001)
+    assert required["YES"]==pytest.approx(.02)
+    assert required["NO"]==pytest.approx(.02)
+    assert brain._required_edges({"support":None,"resistance":None,"structure":-1},100.,.001)=={"YES":.03,"NO":.01}
+    assert brain._required_edges({"support":None,"resistance":None,"structure":1},100.,.001)=={"YES":.01,"NO":.03}
+    assert brain._required_edges({"support":101.,"resistance":99.,"structure":0.},100.,.001)=={"YES":.01,"NO":.01}
+    assert brain._required_edges(inputs,100.,0)=={"YES":.01,"NO":.01}
+    five=fives()
+    for i,c in enumerate(five):
+        c.update(open=100.+i,close=100.+i,high=100.1+i,low=99.9+i)
+    result=brain._lever_inputs(ref(100),candles(),five,{},NOW)
+    assert result["structure"]==pytest.approx(1.)
+    # A non-BRTI older candle must never enter higher-timeframe leverage.
+    five[0]["source"]="exchange"
+    assert brain._lever_inputs(ref(100),candles(),five,{},NOW)["structure"]==0.

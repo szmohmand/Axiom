@@ -798,7 +798,8 @@ def _lever_inputs(brti, candles, five, flow, now):
                     depletion = max(depletion, max(0., 1-min(1.,ratio)))
     structure = 0.0
     if _bars_usable(five, now, 7, 300):
-        frames = timeframes(five, now).get("frames", {})
+        context = timeframes(five, now)
+        frames = context.get("frames", {}) if context.get("source") == BRTI_SOURCE else {}
         values = [_unit(v["directional_efficiency"]) for v in frames.values()]
         structure = sum(values)/len(values) if values else 0.0
     return {"obi":obi,"cvd":cvd,"momentum":momentum,
@@ -857,7 +858,8 @@ def decide(market, brti, candles, five, book, flow, now, *,
     required = _required_edges(inputs, float(brti["latest_value_usd"]), sigma_eff)
     out["required_edge"] = required
     out["levers"] = {**inputs, **{k:fair[k] for k in
-        ("sigma_eff","drift_per_min","drift_horizon_min","volatility_1m")}}
+        ("sigma_eff","drift_per_min","drift_horizon_min")},
+        "sigma_final":fair["volatility_1m"]}
     out["forecast_direction"] = ("ABOVE" if p > .5 else
                                  "BELOW" if p < .5 else "NEUTRAL")
     # A metadata failure cannot change any probability, eligibility or side.

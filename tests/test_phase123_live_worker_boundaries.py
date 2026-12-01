@@ -329,3 +329,17 @@ def test_manual_paper_closed_and_insufficient_depth_rejected(env):
     result=client.post("/api/paper",json={"side":"YES"},headers=auth)
     assert result.status_code==409 and result.json()["detail"]=="No complete paper ask depth"
     assert main.ledger.data()["count"]["paper"]==0
+
+
+def test_manual_live_paper_enforces_the_same_required_edge(live):
+    main,clock,provider,client=live
+    main.update_once()
+    auth={"Authorization":"Bearer synthetic-local-testing-token"}
+    denied=client.post("/api/paper",json={"side":"NO"},headers=auth)
+    assert denied.status_code==409
+    assert "required minimum" in denied.json()["detail"]
+    accepted=client.post("/api/paper",json={"side":"YES"},headers=auth)
+    assert accepted.status_code==200
+    row=main.ledger.open_paper(provider.ticker)
+    assert row["model_prob"]==.92
+    assert row["invalidation_rule"] is None
