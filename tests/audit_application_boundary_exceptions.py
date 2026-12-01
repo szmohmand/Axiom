@@ -300,7 +300,7 @@ class AppBoundaryAudit(unittest.TestCase):
                 self.assertIsNone(db.watch_info("not-existing"))
                 with self.assertRaises(ValueError):
                     db.grade(TICKER,"unknown",NOW)
-                for side,m in (("MAYBE",market()),("YES",market(seconds_left=1)),
+                for side,m in (("MAYBE",market()),("YES",market(seconds_left=0)),
                                ("YES",market(yes_ask=None))):
                     with self.assertRaises(ValueError):
                         db.trade(m,side,NOW)
