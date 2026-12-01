@@ -167,24 +167,14 @@ def forecast(market, brti, candles, now):
     # units before applying a conservative microstructure-noise haircut.
     baseline_sigma = sigma
     fast_sigma = numeric(brti.get("brti_sigma_5s_3m"))
-    fast_weight = 0.0
     fast_floor = None
     fast_1m = (math.sqrt(12.0) * fast_sigma
                if fast_sigma is not None and fast_sigma > 0 else None)
     if fast_1m is not None and math.isfinite(fast_1m):
-        ratio = fast_1m / baseline_sigma
-        # Smoothstep from zero at 1.5x to 90% fast weight at 3x.
-        # The remaining baseline retains its original 60/40 proportions.
-        x = min(1.0, max(0.0, (ratio - 1.5) / 1.5))
-        fast_weight = 0.9 * x * x * (3.0 - 2.0 * x)
         fast_floor = 0.9 * fast_1m
         if fast_floor > sigma:
             sigma = fast_floor
             sigma_source = "authenticated_BRTI_fast5s_max_envelope"
-        blend = baseline_sigma + fast_weight * (fast_1m - baseline_sigma)
-        if blend > sigma:
-            sigma = blend
-            sigma_source = "authenticated_BRTI_fast5s_adaptive_blend"
 
     partial_count = 0
     estimated_average = reference
@@ -233,11 +223,11 @@ def forecast(market, brti, candles, now):
     # quote inputs, order decisions, price ticks or automatic parameter tuning.
     logging.getLogger("uvicorn.error").info(
         "BRTI_VOL source_ms=%d eligible=%d floor_active=%d winner=%s "
-        "baseline_1m=%.12g fast_raw_5s=%s fast_1m=%s fast_weight=%.6f "
+        "baseline_1m=%.12g fast_raw_5s=%s fast_1m=%s "
         "effective_1m=%.12g remaining_s=%.3f prob_above=%.5f",
         int(event_ms), int(fast_floor is not None),
         int(fast_floor is not None and fast_floor > baseline_sigma),
-        sigma_source, baseline_sigma, fast_sigma, fast_1m, fast_weight,
+        sigma_source, baseline_sigma, fast_sigma, fast_1m,
         sigma, remaining, p,
     )
     return {
@@ -250,7 +240,6 @@ def forecast(market, brti, candles, now):
         "volatility_source": sigma_source,
         "volatility_1m": sigma,
         "volatility_baseline_1m": baseline_sigma,
-        "volatility_fast_weight": fast_weight,
         "volatility_short_1m": round(short, 9) if short is not None else None,
         "volatility_long_1m": round(long, 9) if long is not None else None,
         "student_t_nu": NU,
