@@ -58,7 +58,8 @@ def test_full_depth_joins_real_engine_paper_http_settlement_export_restart(env):
     assert payload["execution_intelligence"]["order_placed"] is False
     assert payload["ledger_available"]
     assert "bookStatus" in client.get("/").text
-    assert "stochasticPathSection" in client.get("/").text
+    assert "leverSection" in client.get("/").text
+    assert "stochasticPathSection" not in client.get("/").text
     assert "flowSection" in client.get("/").text
     assert "decisionSignalsSection" not in client.get("/").text
 

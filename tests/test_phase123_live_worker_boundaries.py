@@ -146,6 +146,7 @@ def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkey
                          "no_dollars":[[".15","10"]]}},market["ticker"],clock.now)
     assert main.update_once()["paper_exit"] is None  # No exit on unhealthy flow.
     monkeypatch.setattr(main.flow_tracker,"snapshot",lambda now:{"available":True,"venues":[]})
+    monkeypatch.setattr(main,"axiom_decide",lambda *_a,**_k:_decision("WAIT",prob_above=.6,prob_below=.4,fair_value={"YES":.6,"NO":.4}))
     closed=main.update_once()
     assert closed["paper_exit"]["exit_reason"]=="MODEL_EDGE_DECAY"
     assert closed["paper_exit"]["exit_price"]==.8
