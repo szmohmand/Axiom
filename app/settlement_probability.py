@@ -43,7 +43,7 @@ def _sigma_benchmark_only(candles):
         return None
     returns = [math.log(b / a) for a, b in zip(closes, closes[1:])]
     result = statistics.stdev(returns[-45:])
-    return result if math.isfinite(result) and result >= 1e-7 else None
+    return result if math.isfinite(result) and result > 0 else None
 
 
 
@@ -123,9 +123,9 @@ def _brti_sigmas(candles, measured_long):
     returns = [math.log(b/a) for a,b in zip(closes,closes[1:])]
     short = statistics.stdev(returns[-8:])
     long = statistics.stdev(returns[-45:])
-    return ((short if math.isfinite(short) and short >= 1e-7 else None),
+    return ((short if math.isfinite(short) and short > 0 else None),
             (measured_long if measured_long is not None else
-             long if math.isfinite(long) and long >= 1e-7 else None))
+             long if math.isfinite(long) and long > 0 else None))
 
 def forecast(market, brti, candles, now):
     if not isinstance(market, dict) or not isinstance(brti, dict):
@@ -151,14 +151,14 @@ def forecast(market, brti, candles, now):
         return unavailable("BRTI benchmark stale, invalid or future-dated")
 
     measured_sigma = numeric(brti.get("completed_minute_sigma_45"))
-    if measured_sigma is None or not 1e-7 <= measured_sigma <= .10:
+    if measured_sigma is None or measured_sigma <= 0:
         measured_sigma = None
     short, long = _brti_sigmas(candles, measured_sigma)
     sigma = (.6*short+.4*long if short is not None and long is not None
              else long)
     sigma_source = ("authenticated_BRTI_short8_long45" if short is not None
                     else "authenticated_BRTI_completed_minutes")
-    if sigma is None or not math.isfinite(sigma) or sigma < 1e-7:
+    if sigma is None or not math.isfinite(sigma) or sigma <= 0:
         return unavailable("No valid recent BRTI volatility; cannot price settlement uncertainty")
 
     partial_count = 0
@@ -203,7 +203,7 @@ def forecast(market, brti, candles, now):
         sigma * math.sqrt(effective_variance_minutes))
     # Student-t scale is variance-matched to realized BRTI sigma.
     z *= math.sqrt(NU/(NU-2))
-    p = max(.0005, min(.9995, _student_t_cdf(z)))
+    p = max(0.0, min(1.0, _student_t_cdf(z)))
     return {
         "available": True, "prob_above": round(p, 5),
         "prob_below": round(1 - p, 5),
@@ -212,11 +212,11 @@ def forecast(market, brti, candles, now):
         "forecast_type": "official_benchmark_settlement_average",
         "source": "authenticated_live_CF_BRTI_only",
         "volatility_source": sigma_source,
-        "volatility_1m": round(sigma, 9),
+        "volatility_1m": sigma,
         "volatility_short_1m": round(short, 9) if short is not None else None,
         "volatility_long_1m": round(long, 9) if long is not None else None,
         "student_t_nu": NU,
-        "effective_variance_minutes": round(effective_variance_minutes, 7),
+        "effective_variance_minutes": effective_variance_minutes,
         "estimated_final_mean_usd": round(estimated_average, 3),
         "observed_final_minute_seconds": partial_count,
         "benchmark_asof_timestamp_ms": int(event_ms),

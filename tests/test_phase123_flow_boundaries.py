@@ -221,15 +221,18 @@ def test_bars_implied_sigma_tape_volume_gate_and_breakouts():
 
 
 def test_readonly_signal_respects_side_price_and_flow():
-    b=book()
-    assert brain._exit_signal(None,b,{},100) is None
-    assert brain._exit_signal("YES",b,{},151) is None
-    assert brain._exit_signal("YES",b,{},100) is None
-    shallow=book(bid=".3")
-    assert brain._exit_signal("YES",shallow,{},120)["reason"]=="TIME_STOP"
-    assert brain._exit_signal("YES",shallow,{"CVD_norm_60s":-.3},120)["reason"]=="CVD_SIGN_FLIP"
-    assert brain._exit_signal("NO",shallow,{},120)["reason"]=="TIME_STOP"
-    assert brain._exit_signal("NO",book(no=".3"),{"CVD_norm_60s":.4},120)["reason"]=="CVD_SIGN_FLIP"
+    from app.paper_exits import evaluate_exit
+    m=contract()
+    r={"status":"STREAMING","authenticated_stream_verified":True,
+       "latest_value_usd":100.,"source_ts_ms":int(NOW*1000),
+       "axiom_received_at_ms":int(NOW*1000)}
+    f={"available":True,"CVD_norm_60s":-.8}
+    d={"forecast_available":True,"paper_continuation_values":{"YES":.2,"NO":.9}}
+    p={"ticker":m["ticker"],"side":"YES"}
+    assert evaluate_exit(p,m,r,[],book(),{},NOW,decision=d) is None
+    x=evaluate_exit(p,m,r,[],book(),f,NOW,decision=d)
+    assert x["exit_reason"]=="MODEL_EDGE_DECAY" and not x["order_placed"]
+    assert evaluate_exit({**p,"side":"NO"},m,r,[],book(),f,NOW,decision=d) is None
 
 
 def test_mock_public_ws_sessions_reconnect_and_nonblocking_threads(monkeypatch,caplog):

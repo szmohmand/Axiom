@@ -1,14 +1,15 @@
-"""Phase 3: depth-backed, one-contract paper exits; never sends real orders."""
+"""Model-driven one-contract paper exits; never sends real orders."""
 from __future__ import annotations
 
 import math
 
 from .orderbook import current_book, sweep
-
-BRTI_SOURCE = "cfbenchmarks_brti_authenticated_live"
+from .storage import Ledger
 
 
 def _number(value):
+    if isinstance(value, bool):
+        return None
     try:
         v = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -16,85 +17,66 @@ def _number(value):
     return v if math.isfinite(v) else None
 
 
-def _invalidated(position, brti, candles, now):
-    rule = position.get("invalidation_rule")
-    if not isinstance(rule, dict):
-        return False
-    if not isinstance(brti, dict) or brti.get("status") != "STREAMING" or (
-            brti.get("authenticated_stream_verified") is not True):
-        return False
-    price = _number(brti.get("latest_value_usd"))
-    event = _number(brti.get("source_ts_ms"))
-    receipt = _number(brti.get("axiom_received_at_ms"))
-    if (price is None or price <= 0 or event is None or receipt is None
-            or not -2 <= now-event/1000 <= 5
-            or not -2 <= now-receipt/1000 <= 5):
-        return False
-    kind = rule.get("type")
-    if kind == "BRTI_CLOSE_BACK_INSIDE_RANGE":
-        level = _number(rule.get("level_usd"))
-        direction = rule.get("direction")
-        if (level is None or level <= 0 or not candles or
-                direction not in ("UP","DOWN")):
-            return False
-        bar = candles[-1]
-        if (bar.get("source") != BRTI_SOURCE or bar.get("volume") is not None
-                or not bar.get("t") or
-                bar["t"]+60 < position["created"] or
-                not 0 <= now-(bar["t"]+60) < 90):
-            return False
-        close = _number(bar.get("close"))
-        return close is not None and (
-            (direction == "UP" and close < level) or
-            (direction == "DOWN" and close > level))
-    if kind == "BRTI_STRIKE_BAND_OR_CVD_FLIP":
-        strike = _number(rule.get("strike"))
-        bps = _number(rule.get("max_deviation_bps"))
-        return (strike is not None and strike > 0 and bps is not None and
-                bps > 0 and abs(price/strike-1)*10000 > bps)
-    if kind == "BRTI_CONFIRMED_VENUE_EXTENSION":
-        level = _number(rule.get("beyond_outlier_usd"))
-        return (level is not None and level > 0 and
-                ((position["side"] == "NO" and price >= level) or
-                 (position["side"] == "YES" and price <= level)))
-    return False
+def evaluate_exit(position, market, brti, candles, book, flow, now, *, decision=None):
+    """Actual observed paper bid or no resale; expiry uses official settlement.
 
-
-def evaluate_exit(position, market, brti, candles, book, flow, now):
-    """Return a quote-backed sell instruction or None. No state mutations."""
-    if (not position or not market or
-            position.get("ticker") != market.get("ticker")):
+    The initial favorable barrier is a predeclared paper exit policy. Between
+    barriers, compare immediate net observed bid to updated theoretical
+    continuation value. No legacy target, clock stop or fixed quote band.
+    """
+    if (not isinstance(position, dict) or not isinstance(market, dict)
+            or position.get("ticker") != market.get("ticker")
+            or position.get("side") not in ("YES", "NO")):
         return None
-    if position.get("side") not in ("YES", "NO"):
-        return None
-    remaining = _number(market.get("close_ts"))
-    if remaining is None or remaining <= now:
-        # No made-up $0/$1 expiry exit; official settlement worker grades it.
+    close = _number(market.get("close_ts"))
+    if close is None or close <= now:
         return None
     if not current_book(book, market["ticker"], now, 15):
         return None
-    side = position["side"]
-    sell = sweep(book, side, "SELL", 1.)
-    bid = sell.get("average_price")
-    if not sell.get("complete") or bid is None or not 0 < bid < 1:
+    if not isinstance(flow, dict) or flow.get("available") is not True:
         return None
-    seconds_left = remaining-now
-    target = _number(position.get("take_profit"))
-    if target is not None and 0 < target <= 1 and bid >= target:
-        reason = "TAKE_PROFIT"
-    elif _invalidated(position, brti, candles, now):
-        reason = "BRTI_INVALIDATION"
-    elif seconds_left <= 150 and bid < .50:
-        reason = "TIME_STOP"
+    if (not isinstance(brti, dict) or brti.get("status") != "STREAMING"
+            or brti.get("authenticated_stream_verified") is not True):
+        return None
+    spot = _number(brti.get("latest_value_usd"))
+    event = _number(brti.get("source_ts_ms"))
+    receipt = _number(brti.get("axiom_received_at_ms"))
+    if (spot is None or spot <= 0 or event is None or receipt is None
+            or not -2 <= now-event/1000 <= 5
+            or not -2 <= now-receipt/1000 <= 5):
+        return None
+    if decision is None:
+        from .axiom_brain import decide
+        decision = decide(market, brti, candles, [], book, flow, now,
+                          open_side=position["side"])
+    if not decision.get("forecast_available"):
+        return None
+    values = decision.get("paper_continuation_values")
+    side = position["side"]
+    value = _number(values.get(side)) if isinstance(values, dict) else None
+    if value is None or not 0 <= value <= 1:
+        return None
+    fill = sweep(book, side, "SELL", 1.)
+    bid = _number(fill.get("average_price"))
+    if not fill.get("complete") or bid is None or not 0 < bid < 1:
+        return None
+    net = bid-Ledger.paper_fee(bid)
+    rule = position.get("invalidation_rule")
+    target = (_number(rule.get("barrier_usd")) if isinstance(rule, dict)
+              and rule.get("type") == "MODEL_FIRST_PASSAGE"
+              and rule.get("side") == side else None)
+    reached = (target is not None and target > 0
+               and ((side == "YES" and spot >= target)
+                    or (side == "NO" and spot <= target)))
+    if reached and net > 0:
+        reason = "FIRST_PASSAGE_TARGET"
+    elif net > value:
+        reason = "MODEL_EDGE_DECAY"
     else:
-        cvd = _number((flow or {}).get("CVD_norm_60s"))
-        ready = ((flow or {}).get("available") is True and
-                 _number((flow or {}).get("cvd_60_span")) is not None and
-                 (flow or {})["cvd_60_span"] >= 45)
-        opposed = cvd is not None and (
-            (side == "YES" and cvd < -.05) or
-            (side == "NO" and cvd > .05))
-        reason = "CVD_SIGN_FLIP" if seconds_left > 180 and ready and opposed else None
-    return ({"exit_price": bid, "exit_reason": reason,
-             "quote_received_at": book.get("received_at")}
-            if reason else None)
+        return None
+    return {"exit_price": bid, "exit_reason": reason,
+            "quote_received_at": book.get("received_at"),
+            "net_observed_proceeds": net,
+            "modeled_continuation_value": value,
+            "observed_barrier_reached": reached,
+            "order_placed": False, "read_only": True}

@@ -51,3 +51,24 @@ def test_partial_settlement_keeps_observed_prefix_in_all_paths():
     assert result["settlement_average"]["p95"] < 60110
     assert result["path_prob_above"] == 1.0
     assert result == analyze(market, brti, [], {}, 1059, baseline)
+
+
+def test_observed_drift_is_not_clipped_to_half_sigma():
+    market, brti, baseline = inputs()
+    candles = [{"source": "cfbenchmarks_brti_authenticated_live",
+                "close": 60000 * math.exp(i * .002)} for i in range(9)]
+    result = analyze(market, brti, candles, {}, 1000, baseline)
+    assert result["observed_log_drift_per_min"] == pytest.approx(.002)
+    assert result["scenario_log_drift_per_min"] == pytest.approx(.002)
+    assert result["scenario_log_drift_per_min"] > baseline["volatility_1m"] * .5
+
+
+def test_nonfinite_simulated_price_is_rejected():
+    import sys
+    market,brti,baseline=inputs()
+    spot=sys.float_info.max
+    market["target"]=spot
+    brti["latest_value_usd"]=spot
+    baseline["estimated_final_mean_usd"]=spot
+    with pytest.raises(ValueError,match="Nonfinite simulated BRTI"):
+        analyze(market,brti,[],{},1000,baseline)

@@ -28,15 +28,17 @@ def _book(m,now):
 def _decision(action="WAIT",**changes):
     side="YES" if action=="BUY_YES" else "NO" if action=="BUY_NO" else None
     base={"action":action,"side":side,
-          "setup_type":"US_SESSION_TWAP_DRIFT" if side else "NONE",
+          "setup_type":"MODEL_PATH_POLICY" if side else "NONE",
           "fair_prob":.92 if side else None,
           "prob_above":.92,"prob_below":.08,
           "forecast_available":True,"model_method":"test_authenticated_brti_t",
           "reason":"mock authenticated BRTI valuation",
           "entry_price":.35 if side else None,
-          "take_profit":.75 if side else None,
-          "invalidation_rule":{"type":"BRTI_STRIKE_BAND_OR_CVD_FLIP",
-                                "strike":90000.,"max_deviation_bps":12} if side else None,
+          "take_profit":None,
+          "paper_continuation_values":{"YES":.6,"NO":.4},
+          "forecast_direction":"ABOVE",
+          "invalidation_rule":{"type":"MODEL_FIRST_PASSAGE","side":side,
+                                "barrier_usd":91000.,"initial_passage_probability":.5} if side else None,
           "kill_switch_triggered":False,"order_placed":False,"read_only":True,
           "exit_signal":None}
     return {**base,**changes}
@@ -125,7 +127,7 @@ def test_forecast_exception_and_paper_read_failure_do_not_crash(live,monkeypatch
         raise RuntimeError("ledger unavailable")
     monkeypatch.setattr(main.ledger,"open_paper",fail_position)
     bad=main.update_once()
-    assert "ledger_write" in bad["errors"]
+    assert "ledger_read" in bad["errors"]
 
 
 def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkeypatch):
@@ -136,15 +138,17 @@ def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkey
     assert opened["trade_decision"]["order_placed"] is False
     row=main.ledger.open_paper(provider.ticker)
     assert row is not None
-    assert row["take_profit"]==.75
-    assert row["invalidation_rule"]["type"]=="BRTI_STRIKE_BAND_OR_CVD_FLIP"
+    assert row["take_profit"] is None
+    assert row["invalidation_rule"]["type"]=="MODEL_FIRST_PASSAGE"
     assert main.ledger.data()["count"]["paper"]==1
     clock.now+=5
     provider.orderbook=lambda market,now=None: normalize_orderbook(
         {"orderbook_fp":{"yes_dollars":[[".80","10"]],
                          "no_dollars":[[".15","10"]]}},market["ticker"],clock.now)
+    assert main.update_once()["paper_exit"] is None  # No exit on unhealthy flow.
+    monkeypatch.setattr(main.flow_tracker,"snapshot",lambda now:{"available":True,"venues":[]})
     closed=main.update_once()
-    assert closed["paper_exit"]["exit_reason"]=="TAKE_PROFIT"
+    assert closed["paper_exit"]["exit_reason"]=="MODEL_EDGE_DECAY"
     assert closed["paper_exit"]["exit_price"]==.8
     assert closed["trade_decision"]["action"]=="WAIT"
     assert main.ledger.data()["count"]["paper"]==1
@@ -191,7 +195,7 @@ def test_existing_paper_without_exit_stays_open_and_validation_fault_isolated(li
         raise ValueError("malformed stored paper position")
     monkeypatch.setattr(main.ledger,"open_paper",invalid_open)
     fault=main.update_once()
-    assert "paper_exit" in fault["errors"]
+    assert "ledger_read" in fault["errors"]
     assert fault["trade_decision"]["action"]=="WAIT"
 
 
@@ -278,3 +282,50 @@ def test_subscription_without_valid_book_or_trade_surfaces_after_grace(live):
     assert "constituent_kraken" not in diag["errors"]
     assert diag["constituent_feeds"]["kraken"]["ready"] is True
     assert diag["execution_intelligence"]["order_placed"] is False
+
+
+def test_optional_tape_failure_and_missing_book_reader_do_not_corrupt_forecast(live,monkeypatch):
+    main,clock,provider,_=live
+    def fail(*_a,**_k):
+        raise RuntimeError("optional metadata unavailable")
+    monkeypatch.setattr(main.market_tape,"observe",fail)
+    monkeypatch.setattr(main.market_tape,"snapshot",fail)
+    monkeypatch.setattr(provider,"orderbook",None)
+    result=main.update_once()
+    assert result["model"]["available"]
+    assert not result["orderbook"]["available"]
+    assert result["trade_decision"]["action"]=="WAIT"
+    assert not result["trade_decision"]["order_placed"]
+
+
+@pytest.mark.parametrize("kind,expected",[(ValueError,"paper_exit"),(RuntimeError,"ledger_write")])
+def test_paper_exit_failures_are_isolated(live,monkeypatch,kind,expected):
+    main,clock,provider,_=live
+    market=provider.market(clock.now)
+    main.ledger.trade(market,"YES",clock.now-10)
+    def fail(*_a,**_k):
+        raise kind("injected exit failure")
+    monkeypatch.setattr(main,"evaluate_exit",fail)
+    result=main.update_once()
+    assert expected in result["errors"]
+    assert result["trade_decision"]["action"]=="WAIT"
+    assert main.ledger.open_paper(market["ticker"]) is not None
+
+
+def test_manual_paper_closed_and_insufficient_depth_rejected(env):
+    main,clock,provider,client,_=env
+    clock.now=provider.close-600
+    main.update_once()
+    auth={"Authorization":"Bearer synthetic-local-testing-token"}
+    with main.state_lock:
+        main.state["market"]["close_ts"]=clock.now
+    result=client.post("/api/paper",json={"side":"YES"},headers=auth)
+    assert result.status_code==409 and result.json()["detail"]=="Contract closed"
+    with main.state_lock:
+        main.state["market"]["close_ts"]=provider.close
+        main.state["orderbook"]=normalize_orderbook({"orderbook_fp":{
+            "yes_dollars":[[".33","5"]],"no_dollars":[[".65",".1"]]}},
+            provider.ticker,clock.now)
+    result=client.post("/api/paper",json={"side":"YES"},headers=auth)
+    assert result.status_code==409 and result.json()["detail"]=="No complete paper ask depth"
+    assert main.ledger.data()["count"]["paper"]==0

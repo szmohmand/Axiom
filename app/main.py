@@ -22,7 +22,7 @@ from .storage import Ledger
 from .settlement_research import shadow_forecast_from_candles, unavailable as unavailable_research_shadow
 from .candlestick_context import read_candlestick_context, unavailable as unavailable_candle_context
 from .candlestick_challenger import derive_candlestick_challenger, unavailable as unavailable_candle_challenger
-from .orderbook import unavailable as unavailable_book
+from .orderbook import unavailable as unavailable_book, current_book, sweep
 from .execution_evidence import examine_liquidity
 from .brti_live import BRTITracker, run_worker as brti_reference_worker
 from .settlement_probability import forecast as brti_settlement_forecast
@@ -240,33 +240,37 @@ def _brti_only_update_once(now):
                 "read_only": True, "reason": "Awaiting authenticated BRTI and Kalshi"}
     position = None
     paper_exit = None
-    # Close existing paper positions even when independent forecasting or
-    # constituent buffers are warming. One authenticated BRTI source only;
-    # early resale requires actual current displayed one-contract bid depth.
+    # Load the existing simulated position before calculating the model.
+    # Entries and exits consume the same fresh model snapshot.
     if market:
         try:
             position = ledger.open_paper(market["ticker"])
-            if position:
-                suggestion = evaluate_exit(position, market, reference, candles,
-                                           book, flow, signal_now)
-                if suggestion:
-                    paper_exit = ledger.close_paper(
-                        market["ticker"], suggestion["exit_price"],
-                        suggestion["exit_reason"], signal_now)
+        except Exception as exc:
+            errors["ledger_read"] = _error_message(exc)
+    if market and spot is not None and not errors:
+        try:
+            market_tape.observe(market, book, spot, signal_now)
+        except Exception:
+            # Legacy quote-context telemetry is not a forecast or eligibility gate.
+            pass
+        try:
+            decision = axiom_decide(
+                market, reference, candles, five, book, flow, signal_now,
+                tape=market_tape, open_side=position["side"] if position else None)
+        except (KeyError, TypeError, ValueError, OverflowError, ArithmeticError) as exc:
+            errors["forecast"] = _error_message(exc)
+    if position and not errors:
+        try:
+            suggestion = evaluate_exit(position, market, reference, candles,
+                                       book, flow, signal_now, decision=decision)
+            if suggestion:
+                paper_exit = ledger.close_paper(
+                    market["ticker"], suggestion["exit_price"],
+                    suggestion["exit_reason"], signal_now)
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             errors["paper_exit"] = _error_message(exc)
         except Exception as exc:
             errors["ledger_write"] = _error_message(exc)
-    if market and spot is not None and not errors:
-        try:
-            market_tape.observe(market, book, spot, signal_now)
-            # Independent exit engine owns exits. Do not use the old advisory
-            # SELL_CANDIDATE as an execution state.
-            decision = axiom_decide(
-                market, reference, candles, five, book, flow, signal_now,
-                tape=market_tape, open_side=None)
-        except (KeyError, TypeError, ValueError, OverflowError, ArithmeticError) as exc:
-            errors["forecast"] = _error_message(exc)
     # Never open a second position for the same ticker, even on an exit poll.
     if position:
         decision.update(action="WAIT", side=None, entry_price=None,
@@ -279,11 +283,12 @@ def _brti_only_update_once(now):
     # An incomplete genuine BRTI buffer is warmup, not a failing HTTP worker.
     warming = bool(market and spot is not None and not errors and
                    reference.get("status") == "STREAMING" and not available)
-    tape_status = market_tape.snapshot(market, signal_now) if market else {}
+    try:
+        tape_status = market_tape.snapshot(market, signal_now) if market else {}
+    except Exception:
+        tape_status = {}
     flow_ready = flow.get("available") is True
-    rolling_ready = (len(five) >= 12 and
-                     reference.get("brti_sigma_5s_3m") is not None and
-                     flow_ready and flow.get("cvd_60_span", 0) >= 45)
+    rolling_ready = flow_ready and decision.get("paper_continuation_values") is not None
     warmup = {
         "status": "WARMING" if warming or not available or not rolling_ready else "READY",
         "brti_fair_ready": available,
@@ -297,8 +302,7 @@ def _brti_only_update_once(now):
         "kalshi_iv_24h_ready": tape_status.get("implied_history_ready") is True,
         "brti_feed_status": reference.get("status", "UNAVAILABLE"),
     }
-    side = "ABOVE" if decision["action"] == "BUY_YES" else (
-           "BELOW" if decision["action"] == "BUY_NO" else "WAIT")
+    side = decision.get("forecast_direction") or "WAIT"
     voter = {"name": "axiom_brti_settlement", "available": available,
              "prob_above": decision.get("prob_above"),
              "prob_below": decision.get("prob_below"),
@@ -309,7 +313,14 @@ def _brti_only_update_once(now):
              "reason": decision.get("reason"), "engines": [voter] if available else [],
              "method": decision.get("model_method") or "single-axiom-brain-brti-student-t",
              "baseline_prob_above": decision.get("baseline_prob_above", decision.get("prob_above")),
+             "paper_continuation_values": decision.get("paper_continuation_values"),
+             "legacy_setup_context": decision.get("legacy_setup_context"),
              "stochastic_paths": decision.get("stochastic_paths"),
+             "forecast_direction": ("ABOVE" if decision["prob_above"] > .5 else
+                                    "BELOW" if decision["prob_above"] < .5 else "NEUTRAL")
+                                   if available else None,
+             "forecast_reason": ("Uncalibrated settlement estimate; separate from paper eligibility"
+                                 if available else decision.get("reason")),
              "active_predictive_models": ["axiom_brti_settlement"] if available else [],
              "agreement": 1 if available else None, "calibrated": False}
     with state_lock:
@@ -327,8 +338,7 @@ def _brti_only_update_once(now):
     chosen = decision["action"] in ("BUY_YES", "BUY_NO")
     op = {"side": decision["side"] if chosen else "WAIT",
           "entry_price": decision.get("entry_price"),
-          "edge": (round(decision["fair_prob"]-decision["entry_price"], 5)
-                   if chosen else None), "reason": decision["reason"]}
+          "edge": (decision.get("paper_net_edge") if chosen else None), "reason": decision["reason"]}
     depth = unavailable_opportunity(decision["reason"])
     if chosen:
         depth.update(status="CANDIDATE", side=decision["side"],
@@ -348,10 +358,11 @@ def _brti_only_update_once(now):
                 if AUTO_PAPER and chosen and position is None:
                     # Snapshot-sized one-contract paper ask, never a real order.
                     paper_market = dict(market)
+                    paper_market["seconds_left"] = math.ceil(market["close_ts"]-signal_now)
                     paper_market["yes_ask" if decision["side"] == "YES" else "no_ask"] = (
                         decision["entry_price"])
                     try:
-                        ledger.trade(paper_market, decision["side"], now,
+                        ledger.trade(paper_market, decision["side"], signal_now,
                                      decision["fair_prob"], "AUTO_PAPER",
                                      take_profit=decision.get("take_profit"),
                                      invalidation_rule=decision.get("invalidation_rule"))
@@ -883,24 +894,31 @@ def paper(req:PaperRequest, authorization:str|None=Header(default=None)):
     if (not snapshot['ok'] or not (snapshot.get('model') or {}).get('available')
             or not m or not ts or time.time()-ts > max(50,3*POLL_SECONDS)):
         raise HTTPException(409,'Market snapshot unhealthy, unavailable or stale')
-    ask=m.get('yes_ask' if req.side.upper()=='YES' else 'no_ask')
-    bid=m.get('yes_bid' if req.side.upper()=='YES' else 'no_bid')
-    if req.side.upper() in ('YES','NO') and (ask is None or bid is None or ask < bid):
-        raise HTTPException(409,'Invalid or crossed contract quote')
-    if m['seconds_left'] < 20 or m['close_ts'] < time.time()+20:
-        raise HTTPException(409,'Contract too close to close')
     side=req.side.upper()
+    if side not in ('YES','NO'):
+        raise HTTPException(409,'Side must be YES or NO')
+    now=time.time()
+    if m['close_ts'] <= now:
+        raise HTTPException(409,'Contract closed')
+    book=snapshot.get('orderbook')
+    if not current_book(book,m['ticker'],now,15):
+        raise HTTPException(409,'Missing or stale paper order book')
     probability=(snapshot.get('model') or {}).get(
         'prob_above' if side=='YES' else 'prob_below')
-    target=(max(.60,min(.85,probability))
-            if isinstance(probability,(float,int)) and math.isfinite(probability)
-            else None)
-    live_signal=snapshot.get('trade_decision') or {}
-    rule=(live_signal.get('invalidation_rule')
-          if live_signal.get('side')==side else None)
+    path=(snapshot.get('model') or {}).get('stochastic_paths') or {}
+    barrier=path.get('upper_barrier' if side=='YES' else 'lower_barrier')
+    hit=path.get('upper_hit_probability' if side=='YES' else 'lower_hit_probability')
+    rule=({'type':'MODEL_FIRST_PASSAGE','side':side,'barrier_usd':barrier,
+           'initial_passage_probability':hit} if path.get('available') else None)
     try:
-        entry=ledger.trade(m,side,time.time(),source='MANUAL_PAPER',
-                           take_profit=target,invalidation_rule=rule)
+        fill=sweep(book,side,'BUY',1.)
+        if not fill['complete'] or fill['average_price'] is None:
+            raise ValueError('No complete paper ask depth')
+        paper_market=dict(m)
+        paper_market['seconds_left']=math.ceil(m['close_ts']-now)
+        paper_market['yes_ask' if side=='YES' else 'no_ask']=fill['average_price']
+        entry=ledger.trade(paper_market,side,now,model_probability=probability,
+                           source='MANUAL_PAPER',take_profit=None,invalidation_rule=rule)
     except ValueError as e:
         raise HTTPException(409,str(e))
     return entry
