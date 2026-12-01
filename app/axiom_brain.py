@@ -794,11 +794,7 @@ def decide(market, brti, candles, five, book, flow, now, *,
     except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
         path = {"available": False, "reason": str(exc)}
     out["stochastic_paths"] = path
-    if path.get("available") and _probability(path.get("path_prob_above")):
-        combined = (p0 + path["path_prob_above"])/2
-        out.update(prob_above=combined, prob_below=1-combined,
-                   fair_prob=combined,
-                   model_method="student_t_and_scenario_path_blend")
+    # Path scenarios are paper-policy diagnostics only, never settlement votes.
     p = out["prob_above"]
     out["forecast_direction"] = ("ABOVE" if p > .5 else
                                  "BELOW" if p < .5 else "NEUTRAL")
