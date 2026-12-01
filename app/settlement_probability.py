@@ -15,6 +15,7 @@ This model does not ingest Kalshi YES/NO quotes, and creates no orders.
 """
 from __future__ import annotations
 
+import logging
 import math
 import statistics
 
@@ -167,6 +168,7 @@ def forecast(market, brti, candles, now):
     baseline_sigma = sigma
     fast_sigma = numeric(brti.get("brti_sigma_5s_3m"))
     fast_weight = 0.0
+    fast_floor = None
     fast_1m = (math.sqrt(12.0) * fast_sigma
                if fast_sigma is not None and fast_sigma > 0 else None)
     if fast_1m is not None and math.isfinite(fast_1m):
@@ -227,6 +229,17 @@ def forecast(market, brti, candles, now):
     # Student-t scale is variance-matched to realized BRTI sigma.
     z *= math.sqrt(NU/(NU-2))
     p = max(0.0, min(1.0, _student_t_cdf(z)))
+    # Derived diagnostics only, captured by the live service journal. No
+    # quote inputs, order decisions, price ticks or automatic parameter tuning.
+    logging.getLogger("uvicorn.error").info(
+        "BRTI_VOL source_ms=%d eligible=%d floor_active=%d winner=%s "
+        "baseline_1m=%.12g fast_raw_5s=%s fast_1m=%s fast_weight=%.6f "
+        "effective_1m=%.12g remaining_s=%.3f prob_above=%.5f",
+        int(event_ms), int(fast_floor is not None),
+        int(fast_floor is not None and fast_floor > baseline_sigma),
+        sigma_source, baseline_sigma, fast_sigma, fast_1m, fast_weight,
+        sigma, remaining, p,
+    )
     return {
         "available": True, "prob_above": round(p, 5),
         "prob_below": round(1 - p, 5),
