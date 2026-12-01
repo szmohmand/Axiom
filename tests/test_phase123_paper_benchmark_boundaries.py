@@ -50,80 +50,44 @@ def minute_bars(n=46):
 def test_real_bid_depth_and_all_exit_invalidations():
     p=position()
     m=market()
+    f={"available":True}
+    d={"forecast_available":True,"paper_continuation_values":{"YES":.3,"NO":.3}}
     assert exits._number("bad") is None
     assert exits._number(float("nan")) is None
-    assert exits.evaluate_exit(None,m,brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit(p,None,brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit({**p,"ticker":"OTHER"},m,brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit({**p,"side":"WRONG"},m,brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit(p,{"ticker":TICKER,"close_ts":"bad"},brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit(p,market(0),brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit(p,m,brti(),[],book(t=NOW-20),{},NOW) is None
+    for pos,contract,b in ((None,m,book()),(p,None,book()),
+            ({**p,"ticker":"OTHER"},m,book()),({**p,"side":"WRONG"},m,book()),
+            (p,{"ticker":TICKER,"close_ts":"bad"},book()),(p,market(0),book()),
+            (p,m,book(t=NOW-20)),(p,m,book(bsize=".5"))):
+        assert exits.evaluate_exit(pos,contract,brti(),[],b,f,NOW,decision=d) is None
     no_bid=normalize_orderbook({"orderbook_fp":{"yes_dollars":[],
                        "no_dollars":[[".5","10"]]}},TICKER,NOW)
-    assert exits.evaluate_exit(p,m,brti(),[],no_bid,{},NOW) is None
-    thin=book(bsize=".5")
-    assert exits.evaluate_exit(p,m,brti(),[],thin,{},NOW) is None
-    assert exits.evaluate_exit(position(target=.7),m,brti(),[],book(),{},NOW) is None
-    assert exits.evaluate_exit(position(target=.4),m,brti(),[],book(),{},NOW)["exit_reason"]=="TAKE_PROFIT"
-    assert exits.evaluate_exit(position(),market(100),brti(),[],book(),{},NOW)["exit_reason"]=="TIME_STOP"
-    assert exits.evaluate_exit(position("NO"),market(100),brti(),[],book(nobid=".4"),{},NOW)["exit_reason"]=="TIME_STOP"
-    assert exits.evaluate_exit(position(),m,brti(),[],book(),
-                               {"available":True,"CVD_norm_60s":-.3,
-                                "cvd_60_span":50},NOW)["exit_reason"]=="CVD_SIGN_FLIP"
-    assert exits.evaluate_exit(position("NO"),m,brti(),[],book(nobid=".4"),
-                               {"available":True,"CVD_norm_60s":.3,
-                                "cvd_60_span":50},NOW)["exit_reason"]=="CVD_SIGN_FLIP"
-    assert exits.evaluate_exit(position(),m,brti(),[],book(),
-                               {"available":True,"CVD_norm_60s":"bad",
-                                "cvd_60_span":55},NOW) is None
-    assert exits.evaluate_exit(position(),m,brti(),[],book(),
-                               {"available":False,"CVD_norm_60s":-.3,
-                                "cvd_60_span":55},NOW) is None
-    assert exits.evaluate_exit(position(),m,brti(),[],book(),
-                               {"available":True,"CVD_norm_60s":-.3,
-                                "cvd_60_span":"bad"},NOW) is None
-    assert exits.evaluate_exit(position(),market(170),brti(),[],book(),
-                               {"available":True,"CVD_norm_60s":-.3,
-                                "cvd_60_span":55},NOW) is None
+    assert exits.evaluate_exit(p,m,brti(),[],no_bid,f,NOW,decision=d) is None
+    assert exits.evaluate_exit(p,m,brti(),[],book(),{},NOW,decision=d) is None
+    for side in ("YES","NO"):
+        result=exits.evaluate_exit(position(side),m,brti(),[],book(),f,NOW,decision=d)
+        assert result["exit_reason"]=="MODEL_EDGE_DECAY"
+        assert not result["order_placed"] and result["read_only"]
+    high={"forecast_available":True,"paper_continuation_values":{"YES":.9,"NO":.9}}
+    assert exits.evaluate_exit(position(target=.1),market(100),brti(),[],book(),f,NOW,decision=high) is None
+    assert exits.evaluate_exit(p,m,brti(),[],book(),f,NOW,decision={"forecast_available":False}) is None
+    assert exits.evaluate_exit(p,m,brti(),[],book(),f,NOW,decision={"forecast_available":True}) is None
 
 
 def test_brti_rules_reject_stale_missing_and_check_both_directions():
-    bars=minute_bars()
-    newest={"t":NOW-60,"source":"cfbenchmarks_brti_authenticated_live",
-            "volume":None,"close":63900.}
-    valid=[newest]
-    up={"type":"BRTI_CLOSE_BACK_INSIDE_RANGE","level_usd":63980.,"direction":"UP"}
-    down={**up,"direction":"DOWN","level_usd":63920.}
-    p=position(rule=up)
-    assert not exits._invalidated(p,{},valid,NOW)
-    assert not exits._invalidated(p,brti(status="STALE"),valid,NOW)
-    assert not exits._invalidated(p,brti(authenticated_stream_verified=False),valid,NOW)
-    assert not exits._invalidated(p,brti(latest_value_usd="nan"),valid,NOW)
-    assert not exits._invalidated(p,brti(source_ts_ms=0),valid,NOW)
-    assert not exits._invalidated(position(rule=up | {"level_usd":None}),brti(),valid,NOW)
-    assert not exits._invalidated(position(rule=up | {"direction":"NONE"}),brti(),valid,NOW)
-    assert not exits._invalidated(p,brti(),[],NOW)
-    assert not exits._invalidated(p,brti(),[{**newest,"source":"wrong"}],NOW)
-    assert not exits._invalidated(p,brti(),[{**newest,"volume":4}],NOW)
-    assert not exits._invalidated(p,brti(),[{**newest,"t":NOW-150}],NOW)
-    assert not exits._invalidated(p,brti(),[{**newest,"close":"bad"}],NOW)
-    assert exits._invalidated(p,brti(),valid,NOW)
-    assert not exits._invalidated(position(rule=up|{"level_usd":63800.}),brti(),valid,NOW)
-    assert exits._invalidated(position(rule=down),brti(),[{**newest,"close":63950.}],NOW)
-    assert not exits._invalidated(position(rule=down|{"level_usd":64000.}),brti(),valid,NOW)
-    strike={"type":"BRTI_STRIKE_BAND_OR_CVD_FLIP","strike":64000.,
-            "max_deviation_bps":10}
-    assert exits._invalidated(position(rule=strike),brti(latest_value_usd="64100"),[],NOW)
-    assert not exits._invalidated(position(rule=strike),brti(),[],NOW)
-    assert not exits._invalidated(position(rule=strike|{"strike":None}),brti(),[],NOW)
-    assert not exits._invalidated(position(rule=strike|{"max_deviation_bps":0}),brti(),[],NOW)
-    extend={"type":"BRTI_CONFIRMED_VENUE_EXTENSION","beyond_outlier_usd":64000.}
-    assert exits._invalidated(position("NO",extend),brti(),[],NOW)
-    assert exits._invalidated(position("YES",extend),brti(latest_value_usd="63900"),[],NOW)
-    assert not exits._invalidated(position("YES",extend),brti(),[],NOW)
-    assert not exits._invalidated(position("NO",extend|{"beyond_outlier_usd":None}),brti(),[],NOW)
-    assert not exits._invalidated(position(rule={"type":"UNKNOWN"}),brti(),[],NOW)
+    f={"available":True}
+    d={"forecast_available":True,"paper_continuation_values":{"YES":.95,"NO":.95}}
+    for side,target in (("YES",64005.),("NO",64015.)):
+        rule={"type":"MODEL_FIRST_PASSAGE","side":side,"barrier_usd":target,
+              "initial_passage_probability":.65}
+        p=position(side,rule)
+        for invalid in ({},brti(status="STALE"),brti(authenticated_stream_verified=False),
+                        brti(latest_value_usd="nan"),brti(source_ts_ms=0),
+                        brti(axiom_received_at_ms=0)):
+            assert exits.evaluate_exit(p,market(),invalid,[],book(),f,NOW,decision=d) is None
+        result=exits.evaluate_exit(p,market(),brti(),[],book(),f,NOW,decision=d)
+        assert result["exit_reason"]=="FIRST_PASSAGE_TARGET"
+        assert exits.evaluate_exit(position(side,{**rule,"barrier_usd":None}),market(),brti(),[],book(),f,NOW,decision=d) is None
+        assert exits.evaluate_exit(position(side,{"type":"UNKNOWN"}),market(),brti(),[],book(),f,NOW,decision=d) is None
 
 
 def test_storage_fee_time_bounds_open_close_and_repeated_settlement(tmp_path):
@@ -136,7 +100,7 @@ def test_storage_fee_time_bounds_open_close_and_repeated_settlement(tmp_path):
         with pytest.raises(ValueError):
             led.trade(m,side,NOW)
     with pytest.raises(ValueError):
-        led.trade(market(10),"YES",NOW)
+        led.trade(market(0),"YES",NOW)
     with pytest.raises(ValueError):
         led.trade({**m,"yes_ask":None},"YES",NOW)
     for invalid in (True,0,1.5,float("nan")):

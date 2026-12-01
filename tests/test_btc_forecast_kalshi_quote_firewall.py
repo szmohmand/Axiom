@@ -98,3 +98,33 @@ def test_kalshi_prices_do_affect_trade_valuation_but_not_btc_prediction():
     assert b["side"]=="WAIT" and b["entry_price"]==.80
     assert a["edge"]>b["edge"]
     assert model=={"available":True,"side":"ABOVE","prob_above":.80}
+
+
+def test_live_path_forecast_and_policy_values_are_invariant_to_kalshi_quotes():
+    from app.axiom_brain import decide
+    now=1800007200.
+    bars=candles(now,46)
+    for b in bars:
+        b["source"]="cfbenchmarks_brti_authenticated_live"
+        b["volume"]=None
+    spot=bars[-1]["close"]
+    market={"ticker":"KXBTC15M-FIREWALL","target":spot+5,
+            "close_ts":now+600,"seconds_left":600}
+    brti={"status":"STREAMING","authenticated_stream_verified":True,
+          "latest_value_usd":spot,"source_ts_ms":int(now*1000),
+          "axiom_received_at_ms":int(now*1000),"completed_minute_sigma_45":.001}
+    flow={"available":True,"ofi_30":.4,"ofi_60":.2,"cvd_ratio_30":.35}
+    def book(yes,no):
+        return normalize_orderbook({"orderbook_fp":{
+            "yes_dollars":[[yes,"10"]],"no_dollars":[[no,"10"]]}},market["ticker"],now)
+    a=decide({**market,"market_mid":.02,"yes_ask":.03},brti,bars,[],
+             book(".02",".97"),flow,now)
+    b=decide({**market,"market_mid":.98,"yes_ask":.99},brti,bars,[],
+             book(".98",".01"),flow,now)
+    assert a["forecast_available"] and b["forecast_available"]
+    for key in ("prob_above","prob_below","forecast_direction",
+                "stochastic_paths","paper_continuation_values"):
+        assert a[key]==b[key],key
+    assert a["paper_candidates"] != b["paper_candidates"]
+    assert a["read_only"] and b["read_only"]
+    assert not a["order_placed"] and not b["order_placed"]
