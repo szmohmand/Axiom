@@ -161,6 +161,17 @@ def forecast(market, brti, candles, now):
     if sigma is None or not math.isfinite(sigma) or sigma <= 0:
         return unavailable("No valid recent BRTI volatility; cannot price settlement uncertainty")
 
+    # Keep the completed-minute baseline; fast observations may widen it
+    # but never reduce it. Convert five-second return sigma to one-minute
+    # units before applying a conservative microstructure-noise haircut.
+    baseline_sigma = sigma
+    fast_sigma = numeric(brti.get("brti_sigma_5s_3m"))
+    fast_floor = (0.9 * math.sqrt(12.0) * fast_sigma
+                  if fast_sigma is not None and fast_sigma > 0 else None)
+    if fast_floor is not None and math.isfinite(fast_floor) and fast_floor > sigma:
+        sigma = fast_floor
+        sigma_source = "authenticated_BRTI_fast5s_max_envelope"
+
     partial_count = 0
     estimated_average = reference
     if remaining >= 60:
@@ -213,6 +224,7 @@ def forecast(market, brti, candles, now):
         "source": "authenticated_live_CF_BRTI_only",
         "volatility_source": sigma_source,
         "volatility_1m": sigma,
+        "volatility_baseline_1m": baseline_sigma,
         "volatility_short_1m": round(short, 9) if short is not None else None,
         "volatility_long_1m": round(long, 9) if long is not None else None,
         "student_t_nu": NU,
