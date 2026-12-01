@@ -180,3 +180,29 @@ def test_invalid_ledger_timing_and_passage_rules_do_not_write(tmp_path):
         assert ledger.data()["count"]["paper"]==0
     finally:
         ledger.conn.close()
+
+
+def test_student_t_is_sole_settlement_vote_even_when_paths_disagree(monkeypatch):
+    f = {"available": True}
+    model(monkeypatch, probability=.8, path_probability=.05, yes=.8, no=.2)
+    a = brain.decide(market(), reference(), [], [], book(), f, NOW)
+    model(monkeypatch, probability=.8, path_probability=.95, yes=.8, no=.2)
+    b = brain.decide(market(), reference(), [], [], book(), f, NOW)
+    for d in (a, b):
+        assert d["prob_above"] == d["baseline_prob_above"] == .8
+        assert d["prob_below"] == pytest.approx(.2)
+        assert d["forecast_direction"] == "ABOVE"
+        assert d["model_method"] == "test_t"
+        assert d["fair_prob"] == .8
+    assert a["paper_continuation_values"] == b["paper_continuation_values"]
+    assert a["stochastic_paths"]["path_prob_above"] != b["stochastic_paths"]["path_prob_above"]
+
+
+def test_student_t_direction_survives_unavailable_paths(monkeypatch):
+    model(monkeypatch, probability=.2)
+    monkeypatch.setattr(brain, "analyze_paths", lambda *_: {"available": False})
+    d = brain.decide(market(), reference(), [], [], book(), {"available": True}, NOW)
+    assert d["forecast_available"] and d["prob_above"] == .2
+    assert d["forecast_direction"] == "BELOW"
+    assert d["model_method"] == "test_t"
+    assert d["action"] == "WAIT"
