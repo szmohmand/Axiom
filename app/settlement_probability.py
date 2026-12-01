@@ -166,11 +166,23 @@ def forecast(market, brti, candles, now):
     # units before applying a conservative microstructure-noise haircut.
     baseline_sigma = sigma
     fast_sigma = numeric(brti.get("brti_sigma_5s_3m"))
-    fast_floor = (0.9 * math.sqrt(12.0) * fast_sigma
-                  if fast_sigma is not None and fast_sigma > 0 else None)
-    if fast_floor is not None and math.isfinite(fast_floor) and fast_floor > sigma:
-        sigma = fast_floor
-        sigma_source = "authenticated_BRTI_fast5s_max_envelope"
+    fast_weight = 0.0
+    fast_1m = (math.sqrt(12.0) * fast_sigma
+               if fast_sigma is not None and fast_sigma > 0 else None)
+    if fast_1m is not None and math.isfinite(fast_1m):
+        ratio = fast_1m / baseline_sigma
+        # Smoothstep from zero at 1.5x to 90% fast weight at 3x.
+        # The remaining baseline retains its original 60/40 proportions.
+        x = min(1.0, max(0.0, (ratio - 1.5) / 1.5))
+        fast_weight = 0.9 * x * x * (3.0 - 2.0 * x)
+        fast_floor = 0.9 * fast_1m
+        if fast_floor > sigma:
+            sigma = fast_floor
+            sigma_source = "authenticated_BRTI_fast5s_max_envelope"
+        blend = baseline_sigma + fast_weight * (fast_1m - baseline_sigma)
+        if blend > sigma:
+            sigma = blend
+            sigma_source = "authenticated_BRTI_fast5s_adaptive_blend"
 
     partial_count = 0
     estimated_average = reference
@@ -225,6 +237,7 @@ def forecast(market, brti, candles, now):
         "volatility_source": sigma_source,
         "volatility_1m": sigma,
         "volatility_baseline_1m": baseline_sigma,
+        "volatility_fast_weight": fast_weight,
         "volatility_short_1m": round(short, 9) if short is not None else None,
         "volatility_long_1m": round(long, 9) if long is not None else None,
         "student_t_nu": NU,
