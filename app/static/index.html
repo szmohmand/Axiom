@@ -108,6 +108,23 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
       </div>
     </div>
   </div>
+  <section class="section card" id="visionSection">
+    <div class="card-head">
+      <div class="card-title">Visual chart analysis · Groq Vision</div>
+      <span id="visionPill" class="pill">OFF</span>
+    </div>
+    <div class="pair">
+      <div class="info-cell"><div class="label">Visual bias</div><b id="visionBias">—</b></div>
+      <div class="info-cell"><div class="label">Last updated</div><b id="visionUpdated">—</b></div>
+    </div>
+    <div class="rule-box" id="visionOutput">Vision Mode is OFF. Enter your separate Vision Passcode and toggle it ON to run visual chart analysis.</div>
+    <div class="trade-actions" style="align-items:center">
+      <input id="visionPasscode" type="password" placeholder="Vision passcode" autocomplete="off" style="background:#0e1523;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px 11px;min-width:170px" />
+      <button id="visionToggle" class="btn">Turn Vision ON</button>
+      <button id="visionAnalyze" class="btn yes" disabled>Analyze Charts Now</button>
+    </div>
+    <div id="visionMessage" class="message"></div>
+  </section>
   <section class="section"><div class="section-header"><h2>Performance ledger</h2><span class="submark">Official Kalshi grading · gross paper P&L</span></div>
     <div class="metric-grid"><div class="card"><div class="metric-name">Graded first calls</div><div id="graded" class="metric-val">0</div><div class="metric-sub">First calls frozen on trigger</div></div><div class="card"><div class="metric-name">First-call accuracy</div><div id="accuracy" class="metric-val">—</div><div class="metric-sub">Unscored until official result</div></div><div class="card"><div class="metric-name">Settled paper trades</div><div id="tradeN" class="metric-val">0</div><div class="metric-sub" id="tradeWR">No results yet</div></div><div class="card"><div class="metric-name">Gross paper P&L</div><div id="paperPnl" class="metric-val">$0.00</div><div class="metric-sub">Before fees, unrealized excluded</div></div></div>
   </section>
@@ -214,6 +231,45 @@ async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});c
 async function paper(side){if(!adminToken){adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||'';if(!adminToken)return}requestPending=true;set('tradeMessage','Recording simulated position…');try{const r=await fetch('/api/paper',{method:'POST',headers:{'Authorization':'Bearer '+adminToken,'Content-Type':'application/json'},body:JSON.stringify({side})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Request rejected');set('tradeMessage',`Paper ${side} recorded at ${cents(j.entry)} — not a real order.`);await load()}catch(e){set('tradeMessage',e.message)}finally{requestPending=false}}
 async function exportCSV(which){if(!adminToken){adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||'';if(!adminToken)return}try{const r=await fetch('/api/export/'+which,{headers:{Authorization:'Bearer '+adminToken}});if(!r.ok)throw Error('Export denied: '+r.status);const blob=await r.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=which+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);set('exportMessage',which+' exported')}catch(e){set('exportMessage',e.message)}}
 $('paperYes').onclick=()=>paper('YES');$('paperNo').onclick=()=>paper('NO');$('unlock').onclick=()=>{adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||adminToken;set('tradeMessage',adminToken?'Manual actions unlocked for this tab.':'No token entered.')} ;document.querySelectorAll('[data-export]').forEach(x=>x.onclick=()=>exportCSV(x.dataset.export));
+let visionEnabled=false,visionBusy=false;
+function renderVision(v){
+  visionEnabled=!!v.enabled; visionBusy=!!v.busy;
+  set('visionPill',visionBusy?'ANALYZING':visionEnabled?'ON':'OFF',visionBusy?'pill demo':visionEnabled?'pill live':'pill');
+  $('visionToggle').textContent=visionEnabled?'Turn Vision OFF':'Turn Vision ON';
+  $('visionAnalyze').disabled=!visionEnabled||visionBusy;
+  set('visionUpdated',v.updated_at?new Date(v.updated_at*1000).toLocaleTimeString():'—');
+  const r=v.last_result;
+  if(!r){set('visionBias','—');return;}
+  if(r.error){set('visionBias','ERROR','red');set('visionOutput','Vision error: '+r.error);return;}
+  const bias=r.bias||r.direction||r.side||'NEUTRAL';
+  set('visionBias',bias,directionClass(bias));
+  set('visionOutput',r.summary||r.reasoning||r.analysis||JSON.stringify(r));
+}
+async function loadVision(){try{const r=await fetch('/api/vision/status',{cache:'no-store'});if(r.ok)renderVision(await r.json())}catch(e){}}
+$('visionToggle').onclick=async()=>{
+  const code=$('visionPasscode').value.trim();
+  if(!code){set('visionMessage','Enter your VISION_PASSCODE first.');return;}
+  set('visionMessage','Updating Vision Mode…');
+  try{
+    const r=await fetch('/api/vision/toggle',{method:'POST',headers:{'Content-Type':'application/json','X-Vision-Passcode':code},body:JSON.stringify({enabled:!visionEnabled})});
+    const j=await r.json();if(!r.ok)throw Error(j.detail||'Toggle rejected');
+    set('visionMessage',j.enabled?'Vision Mode is ON.':'Vision Mode is OFF.');
+    await loadVision();
+  }catch(e){set('visionMessage',e.message)}
+};
+$('visionAnalyze').onclick=async()=>{
+  const code=$('visionPasscode').value.trim();
+  if(!code){set('visionMessage','Enter your VISION_PASSCODE first.');return;}
+  set('visionMessage','Capturing charts and querying Groq Vision…');
+  $('visionAnalyze').disabled=true;
+  try{
+    const r=await fetch('/api/vision/analyze',{method:'POST',headers:{'X-Vision-Passcode':code}});
+    const j=await r.json();if(!r.ok)throw Error(j.detail||'Analysis failed');
+    set('visionMessage','Visual analysis complete.');
+    await loadVision();
+  }catch(e){set('visionMessage',e.message);await loadVision()}
+};
+setInterval(loadVision,10000);loadVision();
 window.addEventListener('resize',()=>latest&&paintAllCharts(latest));setInterval(countdown,1000);setInterval(load,5000);load();
 </script>
 </body></html>
