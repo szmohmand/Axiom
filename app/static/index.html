@@ -67,7 +67,10 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
   </section>
   <div class="columns">
     <div class="stack">
-      <div class="card"><div class="card-head"><div class="card-title">BRTI/USD · One-minute candles</div><span class="submark">CF Benchmarks BRTI · price-only (no traded volume)</span></div><div class="canvas-wrap"><canvas id="chart"></canvas></div>
+      <div class="card" id="chartsPanel"><div class="card-head"><div class="card-title">BRTI/USD · 1m / 5m / 15m candles</div><span class="submark">CF Benchmarks BRTI · price-only (no traded volume)</span></div>
+        <div class="label" style="margin-bottom:4px">1-Minute</div><div class="canvas-wrap" style="height:210px"><canvas id="chart"></canvas></div>
+        <div class="label" style="margin:12px 0 4px">5-Minute</div><div class="canvas-wrap" style="height:210px"><canvas id="chart5m"></canvas></div>
+        <div class="label" style="margin:12px 0 4px">15-Minute</div><div class="canvas-wrap" style="height:210px"><canvas id="chart15m"></canvas></div>
         <div class="chart-legend"><span><i class="dot"></i> 1m price candles</span><span><i class="dot" style="background:#e8bf83"></i> Contract target</span></div>
         <div class="readouts"><div class="readout"><div class="label">Distance to line</div><strong id="distance">—</strong></div><div class="readout"><div class="label">1m vol. estimate</div><strong id="vol">—</strong></div><div class="readout"><div class="label">Candles captured</div><strong id="candles">0</strong></div></div>
       </div>
@@ -136,14 +139,15 @@ let latest=null,adminToken='',requestPending=false;
 function directionClass(v){return ['ABOVE','YES','LONG'].includes(v)?'green':['BELOW','NO','SHORT'].includes(v)?'red':''}
 function set(id, value,cls){const e=$(id);e.textContent=value;if(cls!==undefined)e.className=cls;}
 function countdown(){const m=latest?.market;if(!m){set('countdown','—:—');return;}const s=Math.max(0,Math.ceil(m.close_ts-Date.now()/1000));set('countdown',`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`)}
-function paintChart(candles,target){const el=$('chart'),rect=el.getBoundingClientRect(),dpr=Math.min(3,window.devicePixelRatio||1);if(!rect.width||!rect.height)return;el.width=Math.floor(rect.width*dpr);el.height=Math.floor(rect.height*dpr);const c=el.getContext('2d');c.scale(dpr,dpr);let W=rect.width,H=rect.height,pad={l:7,r:56,t:12,b:20};c.clearRect(0,0,W,H);
- const data=(candles||[]).slice(-55);if(data.length<2){c.fillStyle='#92a1b9';c.font='12px system-ui';c.fillText('Waiting for BTC 1m candles',20,H/2);return}
+function paintChart(canvasId,candles,target,tfLabel,leftLabel){const el=$(canvasId),rect=el.getBoundingClientRect(),dpr=Math.min(3,window.devicePixelRatio||1);if(!rect.width||!rect.height)return;el.width=Math.floor(rect.width*dpr);el.height=Math.floor(rect.height*dpr);const c=el.getContext('2d');c.scale(dpr,dpr);let W=rect.width,H=rect.height,pad={l:7,r:56,t:12,b:20};c.clearRect(0,0,W,H);
+ const data=(candles||[]).slice(-55);if(data.length<2){c.fillStyle='#92a1b9';c.font='12px system-ui';c.fillText('Waiting for BTC '+tfLabel+' candles',20,H/2);return}
  let lo=Math.min(...data.map(x=>x.low)),hi=Math.max(...data.map(x=>x.high));if(target&&target>lo*.94&&target<hi*1.06){lo=Math.min(lo,target);hi=Math.max(hi,target)}const d=Math.max(1,hi-lo);lo-=d*.08;hi+=d*.08;
  const plotW=W-pad.l-pad.r,plotH=H-pad.t-pad.b;const y=v=>pad.t+(hi-v)/(hi-lo)*plotH;const x=i=>pad.l+(i+.5)*plotW/data.length;
  c.strokeStyle='#253047';c.lineWidth=1;c.font='10px system-ui';c.fillStyle='#8797b2';for(let n=0;n<5;n++){const p=lo+(hi-lo)*n/4,yp=y(p);c.beginPath();c.moveTo(pad.l,yp);c.lineTo(W-pad.r+4,yp);c.stroke();c.fillText(fmt(p,0),W-pad.r+8,yp+3)}
  const bw=Math.max(2,Math.min(9,plotW/data.length*.6));data.forEach((a,i)=>{let xx=x(i);const up=a.close>=a.open;c.strokeStyle=up?'#37d7a3':'#ff7188';c.fillStyle=up?'#37d7a3':'#ff7188';c.lineWidth=1;c.beginPath();c.moveTo(xx,y(a.high));c.lineTo(xx,y(a.low));c.stroke();const top=Math.min(y(a.open),y(a.close));c.fillRect(xx-bw/2,top,bw,Math.max(1.5,Math.abs(y(a.open)-y(a.close))))});
  if(target&&target>lo&&target<hi){c.strokeStyle='#e8bf83';c.setLineDash([5,5]);c.lineWidth=1.3;c.beginPath();c.moveTo(pad.l,y(target));c.lineTo(W-pad.r,y(target));c.stroke();c.setLineDash([])}
- c.fillStyle='#8797b2';c.font='10px system-ui';c.fillText('60m ago',pad.l,H-4);c.fillText('now',W-pad.r-21,H-4)}
+ c.fillStyle='#8797b2';c.font='10px system-ui';c.fillText(leftLabel,pad.l,H-4);c.fillText('now',W-pad.r-21,H-4)}
+function paintAllCharts(s){const t=s.market?.target;paintChart('chart',s.candles,t,'1m','60m ago');paintChart('chart5m',s.candles_5m,t,'5m','earlier');paintChart('chart15m',s.candles_15m,t,'15m','earlier')}
 function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st=s.stats||{};
  const status=s.status||'ERROR';set('status',status,status==='LIVE'?'pill live':status==='DEMO'?'pill demo':'pill err');set('mode',s.mode==='DEMO'?'SYNTHETIC DATA':'REAL FEEDS',s.mode==='DEMO'?'pill demo':'pill');
  set('marketTitle',m?`Current Kalshi BTC 15-minute contract · ${m.title}`:'No active KXBTC15M contract available');set('marketTicker',shortTicker(m?.ticker));
@@ -215,11 +219,11 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  }
  set('refreshed',s.last_attempt?`Checked ${new Date(s.last_attempt*1000).toLocaleTimeString()}`:'Not connected');const errors=Object.entries(s.errors||{});const q=s.candle_quality,qualityNote=s.mode!=='DEMO'&&q?.status==='WARMING_BRTI_LIVE'?(' BRTI history warming: '+(q.bars_used||0)+'/31 genuine completed minutes; forecast WAIT until ready.'):'';set('dataErrors',(errors.length?errors.map(([k,v])=>`${k}: ${v}`).join(' · '):(s.mode==='DEMO'?'Synthetic demonstration inputs healthy.':'Kalshi and authenticated BRTI feeds healthy. Kalshi official market result determines settlement.'))+qualityNote);
  if(s.mode==='DEMO')set('notice','DEMO MODE: All displayed BTC prices, markets and outcomes are synthetic. This is for software testing only; not real trading information.');
- paintChart(s.candles,m?.target);countdown()}
+ paintAllCharts(s);countdown()}
 async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});const data=await r.json();if(!r.ok&&!data?.status)throw Error('HTTP '+r.status);view(data)}catch(e){set('status','OFFLINE','pill err');set('dataErrors','Cannot contact local bot server: '+e.message)}}
 async function paper(side){if(!adminToken){adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||'';if(!adminToken)return}requestPending=true;set('tradeMessage','Recording simulated position…');try{const r=await fetch('/api/paper',{method:'POST',headers:{'Authorization':'Bearer '+adminToken,'Content-Type':'application/json'},body:JSON.stringify({side})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Request rejected');set('tradeMessage',`Paper ${side} recorded at ${cents(j.entry)} — not a real order.`);await load()}catch(e){set('tradeMessage',e.message)}finally{requestPending=false}}
 async function exportCSV(which){if(!adminToken){adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||'';if(!adminToken)return}try{const r=await fetch('/api/export/'+which,{headers:{Authorization:'Bearer '+adminToken}});if(!r.ok)throw Error('Export denied: '+r.status);const blob=await r.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=which+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);set('exportMessage',which+' exported')}catch(e){set('exportMessage',e.message)}}
 $('paperYes').onclick=()=>paper('YES');$('paperNo').onclick=()=>paper('NO');$('unlock').onclick=()=>{adminToken=prompt('Enter BOT_ADMIN_TOKEN (kept only in this browser tab)')||adminToken;set('tradeMessage',adminToken?'Manual actions unlocked for this tab.':'No token entered.')} ;document.querySelectorAll('[data-export]').forEach(x=>x.onclick=()=>exportCSV(x.dataset.export));
-window.addEventListener('resize',()=>latest&&paintChart(latest.candles,latest.market?.target));setInterval(countdown,1000);setInterval(load,5000);load();
+window.addEventListener('resize',()=>latest&&paintAllCharts(latest));setInterval(countdown,1000);setInterval(load,5000);load();
 </script>
 </body></html>
