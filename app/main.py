@@ -58,7 +58,7 @@ binance_lag_tracker = BinanceKalshiLagTracker()
 market_flow_tracker = BTCFlowTracker()
 contract_repricing_tracker = ContractRepricingModel()
 state = {'mode':'DEMO' if DEMO else 'LIVE','last_attempt':None,'last_success':None,
-         'market':None,'spot':None,'model':None,'engines':[],'scalp':None,'opportunity':None,'candles':[],
+         'market':None,'spot':None,'model':None,'engines':[],'scalp':None,'opportunity':None,'candles':[],'candles_5m':[],'candles_15m':[],
          'research_shadow':unavailable_research_shadow('No completed research observation yet'),
          'candlestick_context':unavailable_candle_context('Awaiting fresh completed BTC candles'),
          'candlestick_challenger':unavailable_candle_challenger('Awaiting independent ensemble and candle context'),
@@ -84,7 +84,31 @@ shutdown = threading.Event()
 settlement_failures = {}
 last_grading_ticker = None  # round-robin cursor to prevent settlement queue starvation
 
-
+def _rollup_candles(candles, bucket_seconds):
+    """Aggregate smaller OHLC candles into larger timeframe buckets (e.g., 300s or 900s)."""
+    if not candles:
+        return []
+    buckets = {}
+    for c in candles:
+        ts = c.get('t') or c.get('ts') or c.get('time')
+        if ts is None:
+            continue
+        ts_sec = ts / 1000.0 if ts > 1e11 else float(ts)
+        b = int(ts_sec // bucket_seconds) * bucket_seconds
+        if b not in buckets:
+            buckets[b] = {
+                't': b,
+                'open': c['open'],
+                'high': c['high'],
+                'low': c['low'],
+                'close': c['close'],
+            }
+        else:
+            cur = buckets[b]
+            cur['high'] = max(cur['high'], c['high'])
+            cur['low'] = min(cur['low'], c['low'])
+            cur['close'] = c['close']
+    return [buckets[k] for k in sorted(buckets)]
 def _error_message(exc):
     return f'{type(exc).__name__}: {str(exc)[:160]}'
 
@@ -387,6 +411,8 @@ def _brti_only_update_once(now):
                 errors[component] = state["errors"][component]
         state.update({"last_attempt": now, "market": market, "spot": spot,
                       "candles": candles[-75:], "model": model,
+                      "candles_5m": five[-75:],
+                      "candles_15m": _rollup_candles(five or candles, 900)[-75:],
                       "engines": model["engines"],
                       "price_source": "CF_BENCHMARKS_BRTI",
                       "forecast_warming": warming,
@@ -644,6 +670,8 @@ def update_once(now=None):
                 errors[component] = state['errors'][component]
         state.update({'last_attempt':now,
             'market':market,'spot':spot,'candles':candles[-75:], 'model':model,'scalp':scalp,
+            'candles_5m': _rollup_candles(candles, 300)[-75:],
+            'candles_15m': _rollup_candles(candles, 900)[-75:],
             'forecast_warming':(not DEMO and not errors and market is not None
                  and brti_now is not None and brti_now.get('status')=='STREAMING'
                  and spot is not None and 0 <= len(candles)<31
