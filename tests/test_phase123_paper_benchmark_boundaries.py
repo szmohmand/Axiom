@@ -51,7 +51,7 @@ def test_real_bid_depth_and_all_exit_invalidations():
     p=position()
     m=market()
     f={"available":True}
-    d={"forecast_available":True,"paper_continuation_values":{"YES":.3,"NO":.3}}
+    d={"forecast_available":True,"prob_above":.3}
     assert exits._number("bad") is None
     assert exits._number(float("nan")) is None
     for pos,contract,b in ((None,m,book()),(p,None,book()),
@@ -64,10 +64,11 @@ def test_real_bid_depth_and_all_exit_invalidations():
     assert exits.evaluate_exit(p,m,brti(),[],no_bid,f,NOW,decision=d) is None
     assert exits.evaluate_exit(p,m,brti(),[],book(),{},NOW,decision=d) is None
     for side in ("YES","NO"):
-        result=exits.evaluate_exit(position(side),m,brti(),[],book(),f,NOW,decision=d)
+        decision={**d,"prob_above":.3 if side=="YES" else .7}
+        result=exits.evaluate_exit(position(side),m,brti(),[],book(),f,NOW,decision=decision)
         assert result["exit_reason"]=="MODEL_EDGE_DECAY"
         assert not result["order_placed"] and result["read_only"]
-    high={"forecast_available":True,"paper_continuation_values":{"YES":.9,"NO":.9}}
+    high={"forecast_available":True,"prob_above":.9}
     assert exits.evaluate_exit(position(target=.1),market(100),brti(),[],book(),f,NOW,decision=high) is None
     assert exits.evaluate_exit(p,m,brti(),[],book(),f,NOW,decision={"forecast_available":False}) is None
     assert exits.evaluate_exit(p,m,brti(),[],book(),f,NOW,decision={"forecast_available":True}) is None
@@ -75,17 +76,17 @@ def test_real_bid_depth_and_all_exit_invalidations():
 
 def test_brti_rules_reject_stale_missing_and_check_both_directions():
     f={"available":True}
-    d={"forecast_available":True,"paper_continuation_values":{"YES":.95,"NO":.95}}
     for side,target in (("YES",64005.),("NO",64015.)):
         rule={"type":"MODEL_FIRST_PASSAGE","side":side,"barrier_usd":target,
               "initial_passage_probability":.65}
         p=position(side,rule)
+        d={"forecast_available":True,"prob_above":.95 if side=="YES" else .05}
         for invalid in ({},brti(status="STALE"),brti(authenticated_stream_verified=False),
                         brti(latest_value_usd="nan"),brti(source_ts_ms=0),
                         brti(axiom_received_at_ms=0)):
             assert exits.evaluate_exit(p,market(),invalid,[],book(),f,NOW,decision=d) is None
         result=exits.evaluate_exit(p,market(),brti(),[],book(),f,NOW,decision=d)
-        assert result["exit_reason"]=="FIRST_PASSAGE_TARGET"
+        assert result is None
         assert exits.evaluate_exit(position(side,{**rule,"barrier_usd":None}),market(),brti(),[],book(),f,NOW,decision=d) is None
         assert exits.evaluate_exit(position(side,{"type":"UNKNOWN"}),market(),brti(),[],book(),f,NOW,decision=d) is None
 

@@ -15,7 +15,7 @@ import time
 
 from .orderbook import current_book, sweep
 from .settlement_probability import forecast as brti_settlement_forecast, _student_t_cdf, NU
-from .path_forecast import analyze as analyze_paths
+from .market_structure import timeframes
 from .storage import Ledger
 
 VENUES = ("coinbase", "kraken", "bitstamp")
@@ -759,12 +759,72 @@ def _legacy_context(market, candles, five, flow, now, tape):
             "eligibility_role": "metadata_only"}
 
 
+def _unit(value):
+    """Bound a genuine normalized measurement; missing inputs are neutral."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+        return 0.0
+    return max(-1.0, min(1.0, value))
+
+
+def _lever_inputs(brti, candles, five, flow, now):
+    healthy = isinstance(flow, dict) and flow.get("available") is True
+    flow = flow if healthy else {}
+    obi, cvd = _unit(flow.get("OBI_spot")), _unit(flow.get("CVD_norm_60s"))
+    momentum = 0.0
+    support = resistance = None
+    breakout = False
+    spot = _positive(brti.get("latest_value_usd")) if isinstance(brti, dict) else None
+    if _bars_usable(candles, now, 9, 60):
+        closes = [float(b["close"]) for b in candles[-9:]]
+        returns = [math.log(b/a) for a,b in zip(closes,closes[1:])]
+        effort = sum(abs(r) for r in returns)
+        momentum = sum(returns)/effort if effort else 0.0
+    if _bars_usable(candles, now, 11, 60):
+        prior = candles[-11:-1]
+        resistance = max(float(b["high"]) for b in prior)
+        support = min(float(b["low"]) for b in prior)
+        up = _brti_breakout(candles, "UP")
+        down = _brti_breakout(candles, "DOWN")
+        breakout = bool(spot is not None and
+                        ((up is not None and spot > up) or
+                         (down is not None and spot < down)))
+    depletion = 0.0
+    for venue in (flow.get("depth_depletion") or {}).values():
+        for side in ("bid", "ask"):
+            item = venue.get(side) or {}
+            if item.get("below_half_for_15s") is True:
+                ratio = item.get("ratio_to_normal")
+                if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) and math.isfinite(ratio) and ratio >= 0:
+                    depletion = max(depletion, max(0., 1-min(1.,ratio)))
+    structure = 0.0
+    if _bars_usable(five, now, 7, 300):
+        context = timeframes(five, now)
+        frames = context.get("frames", {}) if context.get("source") == BRTI_SOURCE else {}
+        values = [_unit(v["directional_efficiency"]) for v in frames.values()]
+        structure = sum(values)/len(values) if values else 0.0
+    return {"obi":obi,"cvd":cvd,"momentum":momentum,
+            "drift_score":(obi+cvd+momentum)/3,
+            "liquidity_depletion":depletion,"breakout":breakout,
+            "vol_multiplier":1+.25*max(depletion,int(breakout)),
+            "support":support,"resistance":resistance,"structure":structure}
+
+
+def _required_edges(inputs, spot, sigma_eff):
+    distance = spot * sigma_eff
+    def proximity(level, side):
+        if level is None or distance <= 0:
+            return 0.0
+        gap = (level-spot) if side == "YES" else (spot-level)
+        return max(0.,1-gap/distance) if gap >= 0 else 0.0
+    return {
+        "YES": .01+.02*max(proximity(inputs["resistance"],"YES"),-inputs["structure"],0.),
+        "NO": .01+.02*max(proximity(inputs["support"],"NO"),inputs["structure"],0.),
+    }
+
+
 def decide(market, brti, candles, five, book, flow, now, *,
            tape=None, open_side=None):
-    """Read-only paper policy: forecast independently; compare theoretical
-    policy continuation values to observed one-contract ask depth.
-    No legacy setup, quote move or real order participates in direction.
-    """
+    """One Student-t fair value; quotes are execution costs only."""
     out = {"action": "WAIT", "setup_type": "NONE", "fair_prob": None,
            "fair_prob_side": "YES", "entry_price": None, "take_profit": None,
            "invalidation_rule": None, "invalidation_price": None,
@@ -774,32 +834,32 @@ def decide(market, brti, candles, five, book, flow, now, *,
            "order_placed": False, "read_only": True,
            "prob_above": None, "prob_below": None,
            "forecast_available": False, "model_method": None,
-           "paper_continuation_values": None, "paper_net_edge": None,
+           "levers": None, "required_edge": None, "paper_net_edge": None,
            "forecast_direction": None}
     if (not isinstance(market, dict) or not isinstance(market.get("ticker"), str)
             or not market["ticker"].startswith("KXBTC15M-")):
         out["reason"] = "Invalid official contract"
         return out
     forecast_contract = {k: market[k] for k in ("ticker", "target", "close_ts", "seconds_left") if k in market}
-    fair = brti_settlement_forecast(forecast_contract, brti, candles, now)
+    inputs = _lever_inputs(brti, candles, five, flow, now)
+    out["levers"] = inputs
+    fair = brti_settlement_forecast(forecast_contract, brti, candles, now,
+                                    drift_score=inputs["drift_score"],
+                                    vol_multiplier=inputs["vol_multiplier"])
     if not fair.get("available") or not _probability(fair.get("prob_above")):
         out["reason"] = fair.get("reason", "Authenticated BRTI unavailable")
         return out
-    p0 = fair["prob_above"]
-    out.update(prob_above=p0, prob_below=1-p0, fair_prob=p0,
+    p = fair["prob_above"]
+    values = {"YES": p, "NO": 1-p}
+    out.update(prob_above=p, prob_below=1-p, fair_prob=p,
                forecast_available=True, model_method=fair["method"],
-               baseline_prob_above=p0)
-    try:
-        path = analyze_paths(forecast_contract, brti, candles or [], flow, now, fair)
-    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
-        path = {"available": False, "reason": str(exc)}
-    out["stochastic_paths"] = path
-    if path.get("available") and _probability(path.get("path_prob_above")):
-        combined = (p0 + path["path_prob_above"])/2
-        out.update(prob_above=combined, prob_below=1-combined,
-                   fair_prob=combined,
-                   model_method="student_t_and_scenario_path_blend")
-    p = out["prob_above"]
+               fair_value=values)
+    sigma_eff = fair["sigma_eff"]
+    required = _required_edges(inputs, float(brti["latest_value_usd"]), sigma_eff)
+    out["required_edge"] = required
+    out["levers"] = {**inputs, **{k:fair[k] for k in
+        ("sigma_eff","drift_per_min","drift_horizon_min")},
+        "sigma_final":fair["volatility_1m"]}
     out["forecast_direction"] = ("ABOVE" if p > .5 else
                                  "BELOW" if p < .5 else "NEUTRAL")
     # A metadata failure cannot change any probability, eligibility or side.
@@ -812,24 +872,6 @@ def decide(market, brti, candles, five, book, flow, now, *,
     out["legacy_setup_context"] = meta
     out["regime"] = meta.get("regime", "WARMING")
 
-    # The modeled liquidation proceeds are expectations, not probabilities
-    # or observed future bids. A separate hold component anchors the value.
-    proceeds = path.get("hypothetical_policy_proceeds")
-    if (not path.get("available") or not _probability(path.get("path_prob_above"))
-            or not isinstance(proceeds, dict)
-            or not all(_probability(proceeds.get(s)) for s in ("YES", "NO"))
-            or not _probability(path.get("upper_hit_probability"))
-            or not _probability(path.get("lower_hit_probability"))
-            or _positive(path.get("upper_barrier")) is None
-            or _positive(path.get("lower_barrier")) is None):
-        out["reason"] = "Paper path-policy valuation unavailable"
-        return out
-    values = {"YES": (p0 + proceeds["YES"])/2,
-              "NO": ((1-p0) + proceeds["NO"])/2}
-    out["paper_continuation_values"] = values
-    out["paper_value_assumption"] = (
-        "Equal mix of baseline settlement and scenario model-mark liquidation "
-        "proceeds. Uncalibrated, not future executable quotes.")
     if open_side in ("YES", "NO"):
         out["reason"] = "Existing paper position; independent exit engine"
         return out
@@ -860,27 +902,23 @@ def decide(market, brti, candles, five, book, flow, now, *,
         fee = Ledger.paper_fee(ask)
         candidates[side] = {"entry_price": ask, "entry_fee": fee,
                             "modeled_value": values[side],
+                            "required_edge": required[side],
                             "net_modeled_edge": values[side]-ask-fee}
     out["paper_candidates"] = candidates
     if not candidates:
         out["reason"] = "No complete one-contract paper ask depth"
         return out
     # Quotes supply costs, never momentum or a directional model input.
-    side = max(candidates, key=lambda s: candidates[s]["net_modeled_edge"])
-    candidate = candidates[side]
-    if candidate["net_modeled_edge"] <= 0:
-        out["reason"] = "No positive modeled paper-policy edge after estimated fee"
+    eligible = {s:c for s,c in candidates.items()
+                if c["net_modeled_edge"] > required[s]}
+    if not eligible:
+        out["reason"] = "No net fair-value edge above required minimum"
         return out
-    barrier = path["upper_barrier"] if side == "YES" else path["lower_barrier"]
-    hit = (path["upper_hit_probability"] if side == "YES"
-           else path["lower_hit_probability"])
-    rule = {"type": "MODEL_FIRST_PASSAGE", "side": side,
-            "barrier_usd": barrier, "initial_passage_probability": hit}
-    out.update(action="BUY_"+side, setup_type="MODEL_PATH_POLICY",
-               fair_prob=p if side == "YES" else 1-p, fair_prob_side=side,
-               entry_price=candidate["entry_price"], take_profit=None,
-               invalidation_rule=rule, side=side,
-               first_passage_target=barrier,
+    side = max(eligible, key=lambda s: eligible[s]["net_modeled_edge"]-required[s])
+    candidate = eligible[side]
+    out.update(action="BUY_"+side, setup_type="UNIFIED_FAIR_VALUE",
+               fair_prob=values[side], fair_prob_side=side,
+               entry_price=candidate["entry_price"], side=side,
                paper_net_edge=candidate["net_modeled_edge"],
-               reason="Positive theoretical paper-policy edge; no legacy setup gate")
+               reason="Net unified fair-value edge exceeds required minimum")
     return out

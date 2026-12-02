@@ -40,8 +40,8 @@ def test_phase3_take_profit_exit_is_exactly_once_net_and_settlement_safe(tmp_pat
     bidbook=book_for(market["ticker"],.64,.30,1200)
     instruction=evaluate_exit(position,market,reference(1200),[],
                                bidbook,{"available":True},1200,decision={"forecast_available":True,
-                               "paper_continuation_values":{"YES":.8}})
-    assert instruction["exit_reason"]=="FIRST_PASSAGE_TARGET"
+                               "prob_above":.5})
+    assert instruction["exit_reason"]=="MODEL_EDGE_DECAY"
     result=led.close_paper(market["ticker"],instruction["exit_price"],
                            instruction["exit_reason"],1200)
     assert result["status"]=="EXITED"
@@ -54,7 +54,7 @@ def test_phase3_take_profit_exit_is_exactly_once_net_and_settlement_safe(tmp_pat
     reopened=Ledger(str(path))
     row=reopened.data()["trades"][0]
     assert row["status"]=="EXITED" and row["exited_at"]==1200
-    assert row["exit_reason"]=="FIRST_PASSAGE_TARGET"
+    assert row["exit_reason"]=="MODEL_EDGE_DECAY"
     assert row["net_pnl"]==result["net_pnl"]
     assert reopened.data()["stats"]["realized_net_paper_pnl"]==round(result["net_pnl"],4)
     reopened.grade(market["ticker"],"yes",1700)
@@ -74,8 +74,8 @@ def test_phase3_invalidation_time_stop_cvd_and_bid_depth():
                             "level_usd":63990.,"direction":"UP"}}
     b=book_for(market["ticker"],.40,.50,1250)
     f={"available":True,"CVD_norm_60s":-.8}
-    high={"forecast_available":True,"paper_continuation_values":{"YES":.9}}
-    low={"forecast_available":True,"paper_continuation_values":{"YES":.2}}
+    high={"forecast_available":True,"prob_above":.9}
+    low={"forecast_available":True,"prob_above":.2}
     assert evaluate_exit(p,market,reference(1250),[],b,f,1250,decision=high) is None
     assert evaluate_exit(p,market,reference(1250),[],b,f,1250,decision=low)["exit_reason"]=="MODEL_EDGE_DECAY"
     assert evaluate_exit(p,market,reference(1250),[],b,f,1480,decision=low) is None

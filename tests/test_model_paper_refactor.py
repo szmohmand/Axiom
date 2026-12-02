@@ -33,22 +33,17 @@ class Tape:
         return {"mid_jump_20s":self.jump}
 
 
-def model(monkeypatch, probability=.75, path_probability=.8,
-          yes=.8,no=.2):
-    monkeypatch.setattr(brain,"brti_settlement_forecast",lambda *_:{
-        "available":True,"prob_above":probability,"method":"test_t"})
-    monkeypatch.setattr(brain,"analyze_paths",lambda *_:{
-        "available":True,"path_prob_above":path_probability,
-        "hypothetical_policy_proceeds":{"YES":yes,"NO":no},
-        "upper_hit_probability":.65,"lower_hit_probability":.45,
-        "upper_barrier":101.,"lower_barrier":99.})
+def model(monkeypatch, probability=.75):
+    monkeypatch.setattr(brain,"brti_settlement_forecast",lambda *_,**kw:{
+        "available":True,"prob_above":probability,"method":"test_t",
+        "sigma_eff":.001,"volatility_1m":.001,"drift_per_min":0.,"drift_horizon_min":2.})
     monkeypatch.setattr(brain,"PAPER_MIN_REMAINING_SECONDS",0)
     monkeypatch.setattr(brain,"PAPER_MAX_REMAINING_SECONDS",900)
     monkeypatch.setattr(brain,"PAPER_NEWS_BLACKOUT_ENABLED",False)
 
 
 def test_old_filters_cannot_veto_model_paper_decision(monkeypatch):
-    model(monkeypatch,probability=.99,path_probability=.99,yes=.99,no=.01)
+    model(monkeypatch,probability=.99)
     monkeypatch.setattr(brain,"_et_windows",lambda *_:(True,True))
     flow={"available":True,"taker_buy_share_90s":.5,"cvd_90s_span":1,
           "trade_count_90s":1,"depth_depletion":{}}
@@ -57,23 +52,23 @@ def test_old_filters_cannot_veto_model_paper_decision(monkeypatch):
             a=brain.decide(market(seconds),reference(),[],[],b,flow,NOW,tape=Tape(.35))
             z=brain.decide(market(seconds),reference(),[],[],b,flow,NOW,tape=Tape(-.35))
             assert a["action"]==z["action"]=="BUY_YES"
-            assert a["setup_type"]=="MODEL_PATH_POLICY"
+            assert a["setup_type"]=="UNIFIED_FAIR_VALUE"
             assert a["take_profit"] is None
             assert a["regime"]=="WARMING"
             assert a["paper_net_edge"]==z["paper_net_edge"]
-            assert a["invalidation_rule"]["type"]=="MODEL_FIRST_PASSAGE"
+            assert a["invalidation_rule"] is None
             assert a["legacy_setup_context"]["eligibility_role"]=="metadata_only"
             assert not a["order_placed"] and a["read_only"]
 
 
-def test_policy_values_influence_paper_eligibility_at_same_probability(monkeypatch):
-    model(monkeypatch,probability=.5,path_probability=.5,yes=.6,no=.4)
+def test_required_edge_changes_eligibility_not_probability(monkeypatch):
+    model(monkeypatch, probability=.535)
     f={"available":True}
     a=brain.decide(market(),reference(),[],[],book(),f,NOW)
-    assert a["prob_above"]==.5 and a["action"]=="BUY_YES"
-    assert a["paper_continuation_values"]["YES"]==pytest.approx(.55)
-    assert a["paper_net_edge"]==pytest.approx(.55-.49-Ledger.paper_fee(.49))
-    model(monkeypatch,probability=.5,path_probability=.5,yes=.4,no=.4)
+    assert a["prob_above"]==.535 and a["action"]=="BUY_YES"
+    assert a["fair_value"]["YES"]==a["prob_above"]
+    assert a["paper_net_edge"]==pytest.approx(.535-.49-Ledger.paper_fee(.49))
+    monkeypatch.setattr(brain,"_required_edges",lambda *_:{"YES":.03,"NO":.03})
     z=brain.decide(market(),reference(),[],[],book(),f,NOW)
     assert z["prob_above"]==a["prob_above"] and z["action"]=="WAIT"
 
@@ -90,20 +85,19 @@ def test_only_data_health_depth_optional_timing_and_net_value_gate(monkeypatch):
     assert brain.decide(market(),reference(),[],[],book(),f,NOW)["action"]=="WAIT"
 
 
-def test_exit_uses_observed_bid_and_current_model_or_observed_barrier():
+def test_exit_uses_observed_bid_and_current_fair_value_ignores_legacy_barrier():
     f={"available":True}
-    d={"forecast_available":True,"paper_continuation_values":{"YES":.55,"NO":.45}}
+    d={"forecast_available":True,"prob_above":.55}
     p={"ticker":TICKER,"side":"YES","created":NOW-60,
        "take_profit":.1,"invalidation_rule":{"type":"MODEL_FIRST_PASSAGE",
            "side":"YES","barrier_usd":101.,"initial_passage_probability":.65}}
     b=book(yes=".60",no=".39")
     e=evaluate_exit(p,market(),reference(),[],b,f,NOW,decision=d)
     assert e["exit_reason"]=="MODEL_EDGE_DECAY" and e["exit_price"]==.6
-    d["paper_continuation_values"]["YES"]=.9
+    d["prob_above"]=.9
     assert evaluate_exit(p,market(),reference(),[],b,f,NOW,decision=d) is None
     e=evaluate_exit(p,market(),reference(101.),[],b,f,NOW,decision=d)
-    assert e["exit_reason"]=="FIRST_PASSAGE_TARGET"
-    assert e["observed_barrier_reached"] and not e["order_placed"]
+    assert e is None
     for ref,bk,flow in ((reference(101.,age=6),b,f),(reference(101.),book(age=16),f),
                         (reference(101.),b,{})):
         assert evaluate_exit(p,market(),ref,[],bk,flow,NOW,decision=d) is None
@@ -135,25 +129,20 @@ def test_invalid_optional_config_rejected_on_import(monkeypatch):
         spec.loader.exec_module(mod)
 
 
-def test_sweep_metadata_and_path_failure_are_independent(monkeypatch):
+def test_sweep_metadata_does_not_change_fair_value(monkeypatch):
     model(monkeypatch)
     f={"available":True,"outlier_venue":"coinbase"}
     result=brain.decide(market(),reference(),[],[],book(),f,NOW)
     assert result["action"]=="BUY_YES"
     assert "SWEEP_FADE_CONTEXT" in result["legacy_setup_context"]["tags"]
-    def fail(*_):
-        raise OverflowError("invalid simulated path")
-    monkeypatch.setattr(brain,"analyze_paths",fail)
-    result=brain.decide(market(),reference(),[],[],book(),f,NOW)
-    assert result["forecast_available"] and result["action"]=="WAIT"
-    assert not result["stochastic_paths"]["available"]
-    assert "invalid simulated path" in result["stochastic_paths"]["reason"]
+    assert result["prob_above"]==result["fair_value"]["YES"]
+    assert "stochastic_paths" not in result
 
 
 def test_direct_exit_calculates_independent_model_and_rejects_boolean_price(monkeypatch):
     from app import paper_exits
     assert paper_exits._number(True) is None
-    model(monkeypatch,probability=.2,path_probability=.2,yes=.2,no=.8)
+    model(monkeypatch,probability=.2)
     p={"ticker":TICKER,"side":"YES"}
     result=evaluate_exit(p,market(),reference(),[],book(),{"available":True},NOW)
     assert result["exit_reason"]=="MODEL_EDGE_DECAY"
@@ -180,3 +169,18 @@ def test_invalid_ledger_timing_and_passage_rules_do_not_write(tmp_path):
         assert ledger.data()["count"]["paper"]==0
     finally:
         ledger.conn.close()
+
+
+def test_student_t_is_sole_settlement_and_execution_value(monkeypatch):
+    model(monkeypatch, probability=.8)
+    d=brain.decide(market(),reference(),[],[],book(),{"available":True},NOW)
+    assert d["prob_above"]==d["fair_value"]["YES"]==.8
+    assert d["prob_below"]==pytest.approx(.2)
+    assert d["fair_value"]["NO"]==d["prob_below"]
+    assert d["forecast_direction"]=="ABOVE"
+    assert d["model_method"]=="test_t"
+    assert d["fair_prob"]==.8
+    assert d["paper_candidates"]["YES"]["modeled_value"]==.8
+    assert d["paper_candidates"]["NO"]["modeled_value"]==pytest.approx(.2)
+    assert "paper_continuation_values" not in d
+    assert "stochastic_paths" not in d

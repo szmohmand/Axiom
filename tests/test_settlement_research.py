@@ -151,9 +151,10 @@ def test_dashboard_exposes_nonvoting_shadow_without_changing_trade_controls():
     for identifier in ('shadowSide', 'shadowZ', 'shadowBars', 'shadowReason'):
         assert 'id="' + identifier + '"' not in markup
         assert "set('" + identifier + "'" not in markup
-    for identifier in ('pathStudent', 'pathGaussian', 'pathModel', 'pathCombined', 'pathUpper', 'pathLower'):
+    for identifier in ('fairYes', 'fairNo', 'driftScore', 'volMultiplier', 'edgeYes', 'edgeNo'):
         assert 'id="' + identifier + '"' in markup
         assert "set('" + identifier + "'" in markup
     assert 'id="paperYes"' in markup and 'id="paperNo"' in markup
-    assert 'Gaussian is a comparator only' in markup
+    assert 'One Student-t settlement probability' in markup
+    assert 'stochasticPathSection' not in markup
 

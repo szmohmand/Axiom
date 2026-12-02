@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import csv
+import logging
+import json
 import io
 import math
 import os
@@ -283,6 +285,11 @@ def _brti_only_update_once(now):
                 tape=market_tape, open_side=position["side"] if position else None)
         except (KeyError, TypeError, ValueError, OverflowError, ArithmeticError) as exc:
             errors["forecast"] = _error_message(exc)
+    logging.getLogger("uvicorn.error").info("AXIOM_LEVERS %s", json.dumps({
+        "ticker": market.get("ticker") if market else None, "asof": signal_now,
+        "levers": decision.get("levers"), "required_edge": decision.get("required_edge"),
+        "P_final": decision.get("prob_above"), "reason": decision.get("reason"),
+    }, sort_keys=True))
     if position and not errors:
         try:
             suggestion = evaluate_exit(position, market, reference, candles,
@@ -312,7 +319,7 @@ def _brti_only_update_once(now):
     except Exception:
         tape_status = {}
     flow_ready = flow.get("available") is True
-    rolling_ready = flow_ready and decision.get("paper_continuation_values") is not None
+    rolling_ready = flow_ready and available
     warmup = {
         "status": "WARMING" if warming or not available or not rolling_ready else "READY",
         "brti_fair_ready": available,
@@ -336,10 +343,10 @@ def _brti_only_update_once(now):
              "prob_below": decision.get("prob_below"), "side": side,
              "reason": decision.get("reason"), "engines": [voter] if available else [],
              "method": decision.get("model_method") or "single-axiom-brain-brti-student-t",
-             "baseline_prob_above": decision.get("baseline_prob_above", decision.get("prob_above")),
-             "paper_continuation_values": decision.get("paper_continuation_values"),
+             "fair_value": decision.get("fair_value"),
+             "levers": decision.get("levers"),
+             "required_edge": decision.get("required_edge"),
              "legacy_setup_context": decision.get("legacy_setup_context"),
-             "stochastic_paths": decision.get("stochastic_paths"),
              "forecast_direction": ("ABOVE" if decision["prob_above"] > .5 else
                                     "BELOW" if decision["prob_above"] < .5 else "NEUTRAL")
                                    if available else None,
@@ -933,20 +940,19 @@ def paper(req:PaperRequest, authorization:str|None=Header(default=None)):
         raise HTTPException(409,'Missing or stale paper order book')
     probability=(snapshot.get('model') or {}).get(
         'prob_above' if side=='YES' else 'prob_below')
-    path=(snapshot.get('model') or {}).get('stochastic_paths') or {}
-    barrier=path.get('upper_barrier' if side=='YES' else 'lower_barrier')
-    hit=path.get('upper_hit_probability' if side=='YES' else 'lower_hit_probability')
-    rule=({'type':'MODEL_FIRST_PASSAGE','side':side,'barrier_usd':barrier,
-           'initial_passage_probability':hit} if path.get('available') else None)
     try:
         fill=sweep(book,side,'BUY',1.)
         if not fill['complete'] or fill['average_price'] is None:
             raise ValueError('No complete paper ask depth')
+        if not DEMO:
+            required=(snapshot.get('model') or {}).get('required_edge') or {}
+            if probability is None or side not in required or probability-fill['average_price']-Ledger.paper_fee(fill['average_price']) <= required[side]:
+                raise ValueError('Net unified fair-value edge does not exceed required minimum')
         paper_market=dict(m)
         paper_market['seconds_left']=math.ceil(m['close_ts']-now)
         paper_market['yes_ask' if side=='YES' else 'no_ask']=fill['average_price']
         entry=ledger.trade(paper_market,side,now,model_probability=probability,
-                           source='MANUAL_PAPER',take_profit=None,invalidation_rule=rule)
+                           source='MANUAL_PAPER',take_profit=None,invalidation_rule=None)
     except ValueError as e:
         raise HTTPException(409,str(e))
     return entry

@@ -227,7 +227,7 @@ def test_readonly_signal_respects_side_price_and_flow():
        "latest_value_usd":100.,"source_ts_ms":int(NOW*1000),
        "axiom_received_at_ms":int(NOW*1000)}
     f={"available":True,"CVD_norm_60s":-.8}
-    d={"forecast_available":True,"paper_continuation_values":{"YES":.2,"NO":.9}}
+    d={"forecast_available":True,"prob_above":.2}
     p={"ticker":m["ticker"],"side":"YES"}
     assert evaluate_exit(p,m,r,[],book(),{},NOW,decision=d) is None
     x=evaluate_exit(p,m,r,[],book(),f,NOW,decision=d)

@@ -28,17 +28,16 @@ def _book(m,now):
 def _decision(action="WAIT",**changes):
     side="YES" if action=="BUY_YES" else "NO" if action=="BUY_NO" else None
     base={"action":action,"side":side,
-          "setup_type":"MODEL_PATH_POLICY" if side else "NONE",
+          "setup_type":"UNIFIED_FAIR_VALUE" if side else "NONE",
           "fair_prob":.92 if side else None,
           "prob_above":.92,"prob_below":.08,
           "forecast_available":True,"model_method":"test_authenticated_brti_t",
           "reason":"mock authenticated BRTI valuation",
           "entry_price":.35 if side else None,
           "take_profit":None,
-          "paper_continuation_values":{"YES":.6,"NO":.4},
+          "fair_value":{"YES":.92,"NO":.08},"required_edge":{"YES":.01,"NO":.01},
           "forecast_direction":"ABOVE",
-          "invalidation_rule":{"type":"MODEL_FIRST_PASSAGE","side":side,
-                                "barrier_usd":91000.,"initial_passage_probability":.5} if side else None,
+          "invalidation_rule":None,
           "kill_switch_triggered":False,"order_placed":False,"read_only":True,
           "exit_signal":None}
     return {**base,**changes}
@@ -139,7 +138,7 @@ def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkey
     row=main.ledger.open_paper(provider.ticker)
     assert row is not None
     assert row["take_profit"] is None
-    assert row["invalidation_rule"]["type"]=="MODEL_FIRST_PASSAGE"
+    assert row["invalidation_rule"] is None
     assert main.ledger.data()["count"]["paper"]==1
     clock.now+=5
     provider.orderbook=lambda market,now=None: normalize_orderbook(
@@ -147,6 +146,7 @@ def test_one_contract_paper_auto_entry_and_early_close_during_warmup(live,monkey
                          "no_dollars":[[".15","10"]]}},market["ticker"],clock.now)
     assert main.update_once()["paper_exit"] is None  # No exit on unhealthy flow.
     monkeypatch.setattr(main.flow_tracker,"snapshot",lambda now:{"available":True,"venues":[]})
+    monkeypatch.setattr(main,"axiom_decide",lambda *_a,**_k:_decision("WAIT",prob_above=.6,prob_below=.4,fair_value={"YES":.6,"NO":.4}))
     closed=main.update_once()
     assert closed["paper_exit"]["exit_reason"]=="MODEL_EDGE_DECAY"
     assert closed["paper_exit"]["exit_price"]==.8
@@ -329,3 +329,29 @@ def test_manual_paper_closed_and_insufficient_depth_rejected(env):
     result=client.post("/api/paper",json={"side":"YES"},headers=auth)
     assert result.status_code==409 and result.json()["detail"]=="No complete paper ask depth"
     assert main.ledger.data()["count"]["paper"]==0
+
+
+def test_manual_live_paper_enforces_the_same_required_edge(live):
+    main,clock,provider,client=live
+    main.update_once()
+    auth={"Authorization":"Bearer synthetic-local-testing-token"}
+    denied=client.post("/api/paper",json={"side":"NO"},headers=auth)
+    assert denied.status_code==409
+    assert "required minimum" in denied.json()["detail"]
+    accepted=client.post("/api/paper",json={"side":"YES"},headers=auth)
+    assert accepted.status_code==200
+    row=main.ledger.open_paper(provider.ticker)
+    assert main.ledger.data()["trades"][0]["model_prob"]==.92
+    assert row["invalidation_rule"] is None
+
+
+def test_dashboard_rollup_preserves_ohlc_and_timestamp_units():
+    from app.main import _rollup_candles
+    assert _rollup_candles([],300)==[]
+    rows=[{"t":300,"open":100,"high":103,"low":99,"close":102},
+          {"ts":360,"open":102,"high":105,"low":98,"close":104},
+          {"time":1_800_000_000_000,"open":104,"high":105,"low":103,"close":105},
+          {"open":1,"high":2,"low":1,"close":2}]
+    out=_rollup_candles(rows,300)
+    assert out==[{"t":300,"open":100,"high":105,"low":98,"close":104},
+                 {"t":1_800_000_000,"open":104,"high":105,"low":103,"close":105}]

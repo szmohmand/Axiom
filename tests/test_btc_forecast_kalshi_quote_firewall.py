@@ -100,7 +100,7 @@ def test_kalshi_prices_do_affect_trade_valuation_but_not_btc_prediction():
     assert model=={"available":True,"side":"ABOVE","prob_above":.80}
 
 
-def test_live_path_forecast_and_policy_values_are_invariant_to_kalshi_quotes():
+def test_live_unified_forecast_and_fair_value_are_invariant_to_kalshi_quotes():
     from app.axiom_brain import decide
     now=1800007200.
     bars=candles(now,46)
@@ -123,7 +123,7 @@ def test_live_path_forecast_and_policy_values_are_invariant_to_kalshi_quotes():
              book(".98",".01"),flow,now)
     assert a["forecast_available"] and b["forecast_available"]
     for key in ("prob_above","prob_below","forecast_direction",
-                "stochastic_paths","paper_continuation_values"):
+                "levers","fair_value","required_edge"):
         assert a[key]==b[key],key
     assert a["paper_candidates"] != b["paper_candidates"]
     assert a["read_only"] and b["read_only"]

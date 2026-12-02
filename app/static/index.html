@@ -31,7 +31,7 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
     <div class="card"><div class="metric-name" id="spotMetricSource">BTC Index · CF Benchmarks BRTI</div><div id="spot" class="metric-val">—</div><div class="metric-sub" id="spotLabel">Official BRTI index, not exchange spot</div></div>
     <div class="card"><div class="metric-name">Kalshi Official Target</div><div id="strike" class="metric-val">—</div><div id="strikeSub" class="metric-sub">Waiting for contract</div></div>
     <div class="card"><div class="metric-name">Kalshi YES · Quote midpoint</div><div id="marketProb" class="metric-val">—</div><div class="metric-sub">Price from traders' bid/ask orders · not a Kalshi prediction</div></div>
-    <div class="card"><div class="metric-name">Combined settlement ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
+    <div class="card"><div class="metric-name">Student-t settlement ABOVE</div><div id="modelProb" class="metric-val">—</div><div id="modelMethod" class="metric-sub">Uncalibrated BRTI estimate</div></div>
   </section>
   <section class="section" style="margin-bottom:20px">
     <div class="section-header"><h2>BRTI forecast intelligence</h2><span class="submark" id="consensusInfo">Experimental ensemble · not validated</span></div>
@@ -47,16 +47,12 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;curso
       </div>
     </div>
   </section>
-  <section class="section card" id="stochasticPathSection">
-    <div class="card-head"><div class="card-title">Stochastic price paths</div><span class="submark" id="pathStatus">Awaiting authenticated BRTI</span></div>
-    <div class="pair"><div class="info-cell"><div class="label">Student-t baseline ABOVE</div><b id="pathStudent">—</b></div><div class="info-cell"><div class="label">Gaussian comparator ABOVE</div><b id="pathGaussian">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Scenario paths ABOVE</div><b id="pathModel">—</b></div><div class="info-cell"><div class="label">Combined ABOVE</div><b id="pathCombined">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Theoretical YES policy value</div><b id="pathPolicyYes">—</b></div><div class="info-cell"><div class="label">Theoretical NO policy value</div><b id="pathPolicyNo">—</b></div></div>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>Modeled distribution</th><th>5th pct.</th><th>Median</th><th>95th pct.</th></tr></thead><tbody id="pathDistribution"><tr><td colspan="4">Awaiting model</td></tr></tbody></table></div>
-    <div class="pair"><div class="info-cell"><div class="label">Upper barrier / reach probability</div><b id="pathUpper">—</b></div><div class="info-cell"><div class="label">Lower barrier / reach probability</div><b id="pathLower">—</b></div></div>
-    <div class="pair"><div class="info-cell"><div class="label">Median upper passage time if reached</div><b id="pathUpperTime">—</b></div><div class="info-cell"><div class="label">Median lower passage time if reached</div><b id="pathLowerTime">—</b></div></div>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>Scenario assumption</th><th>Settlement ABOVE</th></tr></thead><tbody id="pathRegimes"><tr><td colspan="2">Awaiting model</td></tr></tbody></table></div>
-    <div class="explain" id="pathNote">Uncalibrated mathematical scenarios; paper only. Barrier crossing does not predict contract resale value.</div>
+  <section class="section card" id="leverSection">
+    <div class="card-head"><div class="card-title">Unified Student-t fair value</div><span class="submark" id="leverStatus">Awaiting authenticated BRTI</span></div>
+    <div class="pair"><div class="info-cell"><div class="label">YES fair value</div><b id="fairYes">—</b></div><div class="info-cell"><div class="label">NO fair value</div><b id="fairNo">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Drift score</div><b id="driftScore">—</b></div><div class="info-cell"><div class="label">Volatility multiplier</div><b id="volMultiplier">—</b></div></div>
+    <div class="pair"><div class="info-cell"><div class="label">Required YES edge</div><b id="edgeYes">—</b></div><div class="info-cell"><div class="label">Required NO edge</div><b id="edgeNo">—</b></div></div>
+    <div class="explain">One probability and complementary fair values. Required edge affects execution only.</div>
   </section>
   <section class="section card" id="flowSection">
     <div class="card-head"><div class="card-title">USD constituent market flow</div><span class="submark" id="flowStatus">Awaiting feeds</span></div>
@@ -154,25 +150,19 @@ function view(s){latest=s;const m=s.market, f=s.model||{},o=s.opportunity||{},st
  const engines=s.engines||[]; const scores=(s.engine_scores||{}).scores||[];
  $('engineRows').innerHTML=engines.map(e=>{const quote=e.role==='participant_order_book_price_benchmark'||e.name==='kalshi_market';return `<tr><td title="${safe(e.reason)}">${quote?'Kalshi participant quote midpoint (benchmark)':safe(e.name)}</td><td>${quote?cents(e.prob_above):pct(e.prob_above)}</td><td class="${directionClass(quote?'':e.side)}">${quote?'QUOTE ONLY':safe(e.available?e.side:'NO DATA')}</td></tr>`}).join('') || '<tr><td colspan="3" class="empty">No forecasts available</td></tr>';
  $('engineScoreRows').innerHTML=scores.slice(0,32).map(e=>`<tr><td>${safe(e.engine==='kalshi_market'?'Kalshi order-book quote':e.engine)} · ${safe(e.checkpoint)}</td><td>${e.n}</td><td>${fmt(e.brier,4)}</td><td class="${e.brier_improvement>0?'green':e.brier_improvement<0?'red':''}">${e.brier_improvement==null?'—':(e.brier_improvement>0?'+':'')+fmt(e.brier_improvement,4)}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">No officially graded model checkpoints yet</td></tr>';
- const path=f.stochastic_paths||s.trade_decision?.stochastic_paths||{}, ready=path.available===true;
- set('consensusInfo',f.available?(ready?'Student-t + scenario paths · UNCALIBRATED':'Student-t baseline · UNCALIBRATED'):'WAIT · missing inputs');
- set('agreementExplain',ready?'Primary estimate blends Student-t and scenario paths 50/50. Gaussian is a comparator only. Models share inputs; they are not independent votes.':'Authenticated BRTI Student-t baseline. Path estimates are not available.');
- set('modelMethod',f.available?(ready?'50/50 Student-t + stochastic paths':'Student-t settlement baseline'):'Awaiting authenticated BRTI');
+ const levers=f.levers||{};
+ set('consensusInfo',f.available?'Student-t · UNCALIBRATED':'WAIT · missing inputs');
+ set('agreementExplain','One Student-t settlement probability. Quotes are execution costs, not forecasting inputs.');
+ set('modelMethod',f.available?'Unified Student-t settlement':'Awaiting authenticated BRTI');
  if(s.mode==='DEMO'){
    set('modelMethod','Synthetic demo consensus');
    set('consensusInfo','DEMO · synthetic forecast');
-   set('agreementExplain','The synthetic demo uses the legacy demo ensemble. Authenticated live BRTI path forecasts are not available in demo mode.');
+   set('agreementExplain','Synthetic demo only; authenticated live BRTI forecast is unavailable.');
  }
- set('pathStatus',ready?String(path.paths)+' simulated paths · PAPER ONLY':'Path model unavailable');
- set('pathStudent',pct(path.student_t_prob_above??f.baseline_prob_above));set('pathGaussian',pct(ready?path.gaussian_prob_above:null));set('pathModel',pct(ready?path.path_prob_above:null));set('pathCombined',pct(f.available?f.prob_above:null));set('pathPolicyYes',cents(f.paper_continuation_values?.YES));set('pathPolicyNo',cents(f.paper_continuation_values?.NO));
- const pathRows=[['Final 60-second average','settlement_average'],['Terminal BRTI','terminal_price'],['Maximum BRTI','maximum_price'],['Minimum BRTI','minimum_price']];
- $('pathDistribution').innerHTML=ready?pathRows.map(([label,key])=>{const v=path[key]||{};return '<tr><td>'+safe(label)+'</td><td>'+money(v.p05)+'</td><td>'+money(v.p50)+'</td><td>'+money(v.p95)+'</td></tr>'}).join(''):'<tr><td colspan="4">No path estimates available</td></tr>';
- set('pathUpper',ready?money(path.upper_barrier)+' · '+pct(path.upper_hit_probability):'—');set('pathLower',ready?money(path.lower_barrier)+' · '+pct(path.lower_hit_probability):'—');
- const secondsText=v=>Number.isFinite(v)?fmt(v,0)+' sec':'—';
- set('pathUpperTime',secondsText(ready?path.upper_hit_time_seconds_conditional:null));set('pathLowerTime',secondsText(ready?path.lower_hit_time_seconds_conditional:null));
- const labels={driftless:'Driftless',trend:'Directional drift',mean_reversion:'Mean reversion',jump_volatility:'Jumps / variable volatility'};
- $('pathRegimes').innerHTML=ready?Object.entries(path.regime_probabilities||{}).map(([key,v])=>'<tr><td>'+safe(labels[key]||key)+'</td><td>'+pct(v)+'</td></tr>').join(''):'<tr><td colspan="2">No scenario estimates</td></tr>';
- set('pathNote',ready?'Uncalibrated scenario weights. The policy values combine terminal settlement and hypothetical model-mark liquidation on favorable barrier hits, less estimated fees. These are not actual future bids or proven returns.':(path.reason||'Awaiting authenticated BRTI and volatility.'));
+ set('leverStatus',f.levers&&f.available?'Live unified estimate':'Awaiting authenticated BRTI');
+ set('fairYes',cents(f.fair_value?.YES));set('fairNo',cents(f.fair_value?.NO));
+ set('driftScore',fmt(levers.drift_score,3));set('volMultiplier',fmt(levers.vol_multiplier,3));
+ set('edgeYes',cents(f.required_edge?.YES));set('edgeNo',cents(f.required_edge?.NO));
  const flow=s.market_microstructure||{};
  set('flowStatus',flow.available?(flow.venues||[]).join(' · '):'Flow warming / unavailable');set('flowOfi',pct(flow.ofi_30));set('flowCvd',pct(flow.CVD_norm_90s));set('flowObi',pct(flow.OBI_spot));set('flowAgreement',flow.confirmed_direction||'Unresolved');
  $('flowRows').innerHTML=Object.entries(flow.D_spot_by_venue||{}).map(([venue,v])=>'<tr><td>'+safe(venue)+'</td><td>'+fmt(v.bid_10bps_btc)+'</td><td>'+fmt(v.ask_10bps_btc)+'</td></tr>').join('')||'<tr><td colspan="3">No fresh depth</td></tr>';
