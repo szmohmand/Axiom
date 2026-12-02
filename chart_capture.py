@@ -2,7 +2,7 @@ from playwright.sync_api import sync_playwright
 
 def capture_dashboard_chart(
     url: str = "http://127.0.0.1:8000",
-    selector: str | None = None,
+    selector: str | None = "#chartsPanel",
     width: int = 1280,
     height: int = 720,
     wait_ms: int = 1000,
