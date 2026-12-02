@@ -341,5 +341,17 @@ def test_manual_live_paper_enforces_the_same_required_edge(live):
     accepted=client.post("/api/paper",json={"side":"YES"},headers=auth)
     assert accepted.status_code==200
     row=main.ledger.open_paper(provider.ticker)
-    assert row["model_prob"]==.92
+    assert main.ledger.data()["trades"][0]["model_prob"]==.92
     assert row["invalidation_rule"] is None
+
+
+def test_dashboard_rollup_preserves_ohlc_and_timestamp_units():
+    from app.main import _rollup_candles
+    assert _rollup_candles([],300)==[]
+    rows=[{"t":300,"open":100,"high":103,"low":99,"close":102},
+          {"ts":360,"open":102,"high":105,"low":98,"close":104},
+          {"time":1_800_000_000_000,"open":104,"high":105,"low":103,"close":105},
+          {"open":1,"high":2,"low":1,"close":2}]
+    out=_rollup_candles(rows,300)
+    assert out==[{"t":300,"open":100,"high":105,"low":98,"close":104},
+                 {"t":1_800_000_000,"open":104,"high":105,"low":103,"close":105}]
