@@ -37,13 +37,21 @@ from .binance_telemetry import BinanceTelemetry, spot_worker as binance_spot_wor
 from .lag_intelligence import BinanceKalshiLagTracker, wait as wait_binance_lag
 from .depth_intelligence import (analyze_opportunities, execution_guidance,
                                   unavailable_opportunity, unavailable_execution)
-
+from .vision_analyst import analyze_charts as run_vision_analysis
 ROOT = Path(__file__).parent
 DEMO = os.environ.get('DEMO_MODE', '0') == '1'
 AUTO_PAPER = os.environ.get('AUTO_PAPER', '0') == '1'
 POLL_SECONDS = max(5, int(os.environ.get('POLL_SECONDS', '15')))
 DATA_PATH = os.environ.get('DATA_PATH', str(ROOT.parent/'data'/'bot.sqlite3'))
 ADMIN_TOKEN = os.environ.get('BOT_ADMIN_TOKEN','')
+VISION_PASSCODE = os.environ.get('VISION_PASSCODE', '').strip()
+vision_lock = threading.Lock()
+vision_state = {
+    "enabled": False,
+    "busy": False,
+    "last_result": None,
+    "updated_at": None,
+}
 BRTI_LIVE_ENABLED = (not DEMO and os.environ.get('BRTI_LIVE_ENABLED','1') == '1')
 BINANCE_INTELLIGENCE_ENABLED = False  # Phase 1: no Binance connection or active input
 # Opt-in shadow grading ONLY: no voting, execution, or historical rewriting.
@@ -965,3 +973,72 @@ def export(kind:str,authorization:str|None=Header(default=None)):
     except ValueError: raise HTTPException(404,'Unknown dataset')
     buf=io.StringIO(); w=csv.writer(buf); w.writerow(headers); w.writerows(rows)
     return Response(content=buf.getvalue(),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="{kind}.csv"'})
+class VisionToggleRequest(BaseModel):
+    enabled: bool
+
+
+def _verify_vision_passcode(x_vision_passcode: str | None) -> None:
+    if not VISION_PASSCODE:
+        raise HTTPException(status_code=503, detail="VISION_PASSCODE is not configured on the server.")
+    if not x_vision_passcode or x_vision_passcode.strip() != VISION_PASSCODE:
+        raise HTTPException(status_code=403, detail="Invalid vision passcode.")
+
+
+@app.get('/api/vision/status')
+def api_vision_status():
+    with vision_lock:
+        return {
+            "configured": bool(VISION_PASSCODE),
+            "enabled": vision_state["enabled"],
+            "busy": vision_state["busy"],
+            "last_result": vision_state["last_result"],
+            "updated_at": vision_state["updated_at"],
+        }
+
+
+@app.post('/api/vision/toggle')
+def api_vision_toggle(
+    payload: VisionToggleRequest,
+    x_vision_passcode: str | None = Header(default=None, alias="X-Vision-Passcode"),
+):
+    _verify_vision_passcode(x_vision_passcode)
+    with vision_lock:
+        vision_state["enabled"] = bool(payload.enabled)
+        vision_state["updated_at"] = time.time()
+        return {
+            "enabled": vision_state["enabled"],
+            "updated_at": vision_state["updated_at"],
+        }
+
+
+@app.post('/api/vision/analyze')
+def api_vision_analyze(
+    x_vision_passcode: str | None = Header(default=None, alias="X-Vision-Passcode"),
+):
+    _verify_vision_passcode(x_vision_passcode)
+    with vision_lock:
+        if not vision_state["enabled"]:
+            raise HTTPException(status_code=409, detail="Vision Mode is OFF. Toggle it ON first.")
+        if vision_state["busy"]:
+            raise HTTPException(status_code=429, detail="Vision analysis already in progress.")
+        vision_state["busy"] = True
+
+    try:
+        # Read a lightweight snapshot of the current market/model state
+        market = state.get("market")
+        spot = state.get("spot")
+        model = state.get("model")
+        result = run_vision_analysis(market=market, spot=spot, model=model)
+        with vision_lock:
+            vision_state["last_result"] = result
+            vision_state["updated_at"] = time.time()
+            return result
+    except Exception as exc:
+        err = {"available": False, "error": str(exc), "updated_at": time.time()}
+        with vision_lock:
+            vision_state["last_result"] = err
+            vision_state["updated_at"] = time.time()
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        with vision_lock:
+            vision_state["busy"] = False
